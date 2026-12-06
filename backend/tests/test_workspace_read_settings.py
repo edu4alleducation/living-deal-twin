@@ -46,6 +46,8 @@ def test_projection_whitelists_keys_and_excludes_large_baseline() -> None:
         "feishu_connection_enabled": False,
         "deal_mascots": {"slots": {"deal": 2}},
         "reviewed_records": {"record": {"revision": 2}},
+        "compliance_reference_ids": {"malformed": ["verbatim"]},
+        "compliance_document_links": ["also", "verbatim"],
         "evidence_investigation": {"mode": "zhida", "provider_secret": "hidden"},
         "demo_baseline": baseline,
         "unrelated": {"should_not": "leak"},
@@ -60,6 +62,8 @@ def test_projection_whitelists_keys_and_excludes_large_baseline() -> None:
         "feishu_connection_enabled": False,
         "deal_mascots": {"slots": {"deal": 2}},
         "reviewed_records": {"record": {"revision": 2}},
+        "compliance_reference_ids": {"malformed": ["verbatim"]},
+        "compliance_document_links": ["also", "verbatim"],
         "evidence_investigation": {"mode": "zhida"},
         "demo_baseline": True,
     }
@@ -76,6 +80,8 @@ def test_projection_preserves_explicit_null_and_missing_keys() -> None:
             "feishu_connection_enabled": None,
             "deal_mascots": None,
             "reviewed_records": None,
+            "compliance_reference_ids": None,
+            "compliance_document_links": None,
             "evidence_investigation": None,
             "demo_baseline": {},
         }
@@ -89,6 +95,8 @@ def test_projection_preserves_explicit_null_and_missing_keys() -> None:
         "feishu_connection_enabled",
         "deal_mascots",
         "reviewed_records",
+        "compliance_reference_ids",
+        "compliance_document_links",
         "evidence_investigation",
     ):
         assert key in projection
@@ -202,6 +210,8 @@ def test_migration_backfills_in_batches_and_drops_only_new_column() -> None:
             "name": "Existing",
             "setup": {
                 "profile": {"name": "Maker"},
+                "compliance_reference_ids": {"malformed": ["verbatim"]},
+                "compliance_document_links": ["also", "verbatim"],
                 "evidence_investigation": {"mode": "fixed", "secret": "hidden"},
                 "demo_baseline": {"rows": [1]},
                 "not_read": "excluded",
@@ -229,6 +239,8 @@ def test_migration_backfills_in_batches_and_drops_only_new_column() -> None:
             }
             assert values[rows[0]["id"].hex] == {
                 "profile": {"name": "Maker"},
+                "compliance_reference_ids": {"malformed": ["verbatim"]},
+                "compliance_document_links": ["also", "verbatim"],
                 "evidence_investigation": {"mode": "fixed"},
                 "demo_baseline": True,
             }

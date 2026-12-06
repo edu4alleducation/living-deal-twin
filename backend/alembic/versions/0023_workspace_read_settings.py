@@ -25,6 +25,8 @@ _READ_SETTINGS_KEYS = (
     "feishu_connection_enabled",
     "deal_mascots",
     "reviewed_records",
+    "compliance_reference_ids",
+    "compliance_document_links",
     "evidence_investigation",
     "demo_baseline",
 )

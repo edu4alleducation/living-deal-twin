@@ -17,6 +17,8 @@ READ_SETTINGS_KEYS = (
     "deal_mascots",
     # Keep this value aligned with app.services.workspace_records.RECORDS.
     "reviewed_records",
+    "compliance_reference_ids",
+    "compliance_document_links",
     "evidence_investigation",
     "demo_baseline",
 )

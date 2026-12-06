@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db.models import Workspace
+from app.db.workspace_read_settings import settings_for_reads
 from app.errors import APIError
 
 COMPLIANCE_REFERENCE_IDS_KEY = "compliance_reference_ids"
@@ -15,8 +16,9 @@ COMPLIANCE_DOCUMENT_LINKS_KEY = "compliance_document_links"
 
 def saved_reference_ids(db: Session, workspace_id: uuid.UUID) -> set[str]:
     """Return explicitly saved reference IDs without loading the full workspace setup."""
+    settings = settings_for_reads(Workspace, dialect_name=db.get_bind().dialect.name)
     selected = db.scalar(
-        select(Workspace.setup[COMPLIANCE_REFERENCE_IDS_KEY]).where(Workspace.id == workspace_id)
+        select(settings[COMPLIANCE_REFERENCE_IDS_KEY]).where(Workspace.id == workspace_id)
     )
     if not isinstance(selected, list):
         return set()
@@ -27,8 +29,9 @@ def saved_document_links(
     db: Session, workspace_id: uuid.UUID
 ) -> dict[str, list[uuid.UUID]]:
     """Read canonical document link overrides from the workspace JSON subtree."""
+    settings = settings_for_reads(Workspace, dialect_name=db.get_bind().dialect.name)
     selected = db.scalar(
-        select(Workspace.setup[COMPLIANCE_DOCUMENT_LINKS_KEY]).where(
+        select(settings[COMPLIANCE_DOCUMENT_LINKS_KEY]).where(
             Workspace.id == workspace_id
         )
     )
