@@ -1350,6 +1350,11 @@
   margin-inline-start: auto;
 }
 
+.stepActionNote {
+  color: #dcb26e;
+  font-size: .8125rem;
+}
+
 .currentStepCopy span {
   color: #b4c8de;
   font-size: .875rem;
