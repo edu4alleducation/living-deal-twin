@@ -1878,9 +1878,10 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
     if research:
         if research.status == "met":
             status = research.explanation if chinese else "Zhihu compliance search completed."
+        elif delivery.packet and delivery.packet.compliance_discoveries:
+            status = "目前暂无更多可核对的合规线索。" if chinese else "No further compliance leads to review yet."
         else:
-            status = ("本次检索尚未完成，知球会自动重试。发现可核对的新线索后，将在这里显示。"
-                      if chinese else "The search is incomplete. Zhiqiu will retry automatically and show new leads here.")
+            status = "目前暂无可核对的新线索。" if chinese else "No new compliance leads to review yet."
         checklist = (*checklist, (RESEARCH_CHECKLIST_HEADING[chinese], status))
     approved_to_proceed = dict.fromkeys([
         *delivery.screening_reviewed,

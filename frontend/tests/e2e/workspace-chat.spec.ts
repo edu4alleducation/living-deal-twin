@@ -880,7 +880,7 @@ test("pending discoveries refresh in an open deal chat without a new message", a
     details: {
       checklist_revision: 1, compliance_discoveries: [original],
       sections: [{ label: "待处理", text: "• 进口合规" },
-        { label: "知乎合规检索", text: "本次检索尚未完成，知球会自动重试。" }],
+        { label: "知乎合规检索", text: "目前暂无更多可核对的合规线索。" }],
     },
   }] };
   let revision = 1;
@@ -906,7 +906,7 @@ test("pending discoveries refresh in an open deal chat without a new message", a
     const checklist = document.querySelector("[data-verification-checklist]");
     return Boolean(checklist && (node.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING));
   })).toBe(true);
-  await expect(page.getByText("本次检索尚未完成，知球会自动重试。", { exact: true })).toBeVisible();
+  await expect(page.getByText("目前暂无更多可核对的合规线索。", { exact: true })).toBeVisible();
   const discoveries = page.getByRole("region", { name: "待采纳" });
   await expect(discoveries.getByRole("link", { name: original.label })).toBeVisible();
   await expect(discoveries.getByRole("button", { name: "采纳", exact: true })).toBeEnabled();

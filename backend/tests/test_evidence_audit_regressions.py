@@ -964,7 +964,7 @@ def test_latest_deal_checklist_tracks_current_state_without_a_new_message(webhoo
     assert news in sections[verified]
     assert news not in sections[pending]
     research = sections[original[2]["label"]]
-    assert ("会自动重试" if verified == "已核对" else "retry automatically") in research
+    assert research == ("目前暂无可核对的新线索。" if verified == "已核对" else "No new compliance leads to review yet.")
     assert "Search coverage was incomplete." not in sections.values()
     with sessions() as db:
         assert db.get(ConversationMessage, reply["position"]).details["sections"] == original
@@ -1915,23 +1915,36 @@ def test_existing_buyer_contact_news_only_blocks_when_relevant(webhooks, explana
     assert (finding["id"] in view["waivable_risks"]) == (expected == "unresolved")
 
 
-@pytest.mark.parametrize(("provider_status", "completed"), [("no_results", True), ("unavailable", False)])
-def test_checklist_shows_search_coverage_as_a_separate_chat_section(webhooks, provider_status, completed):
-    from app.integrations.compliance_library import research_coverage
+@pytest.mark.parametrize(("provider_status", "has_lead", "expected"), [
+    ("no_results", False, "知乎检索已完成，本次未返回结果。"),
+    ("unavailable", False, "目前暂无可核对的新线索。"),
+    ("unavailable", True, "目前暂无更多可核对的合规线索。"),
+])
+def test_checklist_shows_search_coverage_as_a_separate_chat_section(webhooks, provider_status, has_lead, expected):
+    from app.integrations.compliance_library import NEW_REQUIREMENT, research_coverage
+    from app.integrations.feishu_documents import _persist_trade_check
     from app.integrations.feishu_workspace_answers import progress_checklist
+    from app.integrations.providers import ProviderItem
 
     _, *_, sessions = webhooks
     result = ProviderResult("zhihu", provider_status, "", utc_now(), [])
     with sessions.begin() as db:
         deal, _ = setup_deal(db, checks=[research_coverage([result], [])])
+        if has_lead:
+            source = ProviderItem("compliance:DE:lead", "包装材料", "hash", "https://www.zhihu.com/question/1001",
+                                  quote="请核对工业包装材料的重金属含量。", summary=NEW_REQUIREMENT + "包装重金属")
+            lead = ProviderResult("zhihu", "ok", "", utc_now(), [source])
+            _persist_trade_check(db, deal, Check(
+                "market_import", "import", "unresolved", "待核对进口资料", additional_sources=(lead,),
+            ))
+            db.flush()
         view = case_view(db, deal)
         checklist = dict(progress_checklist(view))
 
     assert "知乎合规检索" not in checklist["已核对"]
-    assert ("会自动重试" in checklist["知乎合规检索"]) is not completed
-    assert ("本次未返回结果" in checklist["知乎合规检索"]) is completed
+    assert checklist["知乎合规检索"] == expected
     [coverage] = [item for item in view.packet.items if item.label == "知乎合规检索"]
-    assert (coverage.status == "met") is completed
+    assert (coverage.status == "met") == (provider_status == "no_results")
 
 
 def test_compliance_retry_survives_cooldown_and_resumes_once(webhooks, monkeypatch):
@@ -2053,7 +2066,7 @@ def test_compliance_retry_resumes_exhausted_jobs_and_stops_only_on_recovery(webh
         message = client.get(f"{route}/{thread}").json()["items"][-1]
         return next(row["text"] for row in message["details"]["sections"] if row["label"] == "知乎合规检索")
 
-    assert "会自动重试" in chat_status()
+    assert chat_status() == "目前暂无可核对的新线索。"
     for attempt in (5, 6, 7):
         with sessions() as db:
             assert compliance_retry.process_one(db, Provider())
