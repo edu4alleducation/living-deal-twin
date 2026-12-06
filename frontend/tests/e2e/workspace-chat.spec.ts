@@ -1016,6 +1016,7 @@ test("the Feishu picker opens an existing deal discussion without linking or pos
 });
 
 test("the delivery drawer prefills an example and submits only the edited message", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 540 });
   const initial = await (await page.request.get("/api/v1/delivery/schedule")).json() as components["schemas"]["SharedSchedule"];
   const order = initial.orders.find(item => item.assignment && !item.release_number);
   if (!order) throw new Error("The delivery fixture needs a scheduled order.");
@@ -1030,7 +1031,8 @@ test("the delivery drawer prefills an example and submits only the edited messag
   const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [opening, ...(sent ? [
     { role: "user", position: 2, content: prompt, details: { action: "delivery_help" } },
     { role: "assistant", position: 3, content: "建议改为视频验收", details: {
-      delivery_help_position: 2, sections: [{ label: "现场备选", text: "改期会晚于买方到货期限。" }],
+      delivery_help_position: 2, sections: [{ label: "现场备选", text: "改期会晚于买方到货期限。" },
+        { label: "确认进度", text: Array(20).fill("待双方确认安排。").join("\n") }],
     } },
   ] : [])] });
   await page.route("**/api/v1/**", async route => {
@@ -1052,7 +1054,11 @@ test("the delivery drawer prefills an example and submits only the edited messag
 
   await page.goto(`/?deal=${dealId}&stage=delivery`);
   await page.getByRole("button", { name: /^(打开交付|查看交付安排)$/ }).click();
-  const assistant = page.getByRole("region", { name: "知球交付协助" });
+  const assistant = page.getByRole("dialog", { name: "知球交付协助" });
+  const mascot = page.getByRole("button", { name: "问这笔商机" });
+  await expect(assistant).toBeHidden();
+  await mascot.press("Enter");
+  await expect(assistant).toBeVisible();
   const input = assistant.getByRole("textbox");
   await assistant.getByRole("button", { name: "试填示例" }).click();
   await expect(input).toHaveValue(/无法按原定时间到场/);
@@ -1061,5 +1067,15 @@ test("the delivery drawer prefills an example and submits only the edited messag
   await assistant.getByRole("button", { name: "发送", exact: true }).click();
   await expect(assistant.getByText("建议改为视频验收")).toBeVisible();
   await expect(assistant.getByText("改期会晚于买方到货期限。")).toBeVisible();
+  await expect(input).toBeInViewport();
+  const log = assistant.getByRole("log");
+  expect(await log.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
   expect(sent).toBe(1);
+  await input.fill("What is the current delivery schedule?");
+  await page.keyboard.press("Escape");
+  await expect(assistant).toBeHidden();
+  await expect(page.getByRole("dialog", { name: "商机详情" })).toBeVisible();
+  await page.getByRole("button", { name: "让知球协助", exact: true }).click();
+  await expect(assistant.getByText("建议改为视频验收")).toBeVisible();
+  await expect(input).toHaveValue("What is the current delivery schedule?");
 });

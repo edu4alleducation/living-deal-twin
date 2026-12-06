@@ -1047,9 +1047,6 @@ export function TwinDeliveryStage({
     </div>}
     {inDrawer && actualModal ? actualForm : showPlanning ? renderPlanning() : renderTimeline()}
     {inDrawer && !completed && !actualModal && <div className={styles.guidedActionRow}>{fixedActions}</div>}
-    {inDrawer && !showPlanning && !actualModal && !completed && editable && assignment && activeRelease === undefined && <DeliveryAssistant
-      dealId={deal.id} onUpdate={() => { state.retry(); retrySchedule(); }}
-      onChoose={awaitingRecovery && schedule ? () => { setCalendarMode("manage"); setCalendarOpen(true); } : undefined} />}
     {!inDrawer && !showPlanning && reportInspection && <div className={styles.guidedActionRow}>{reportInspection}</div>}
     {!inDrawer && preparation && <Modal wide title={preparation === "inspection" ? "验收清单" : "发运单据"} close={() => setPreparation(null)}>
       {preparationForm}
@@ -1119,7 +1116,12 @@ export function TwinDeliveryStage({
     : nextMilestone ? "实际结果发生后再记录。本批的计划与记录可在下方查看。"
     : allReleasesSuccessful ? "已记录全部交付里程碑，请核对后完成交付。" : "请切换到尚未完成的批次，继续记录。";
   return <section aria-label="交付工作区">
-      <header className={styles.header}><div><h2>{title}</h2>{guidance && <p>{guidance}</p>}</div></header>
+      <header className={styles.header}>
+        <div><h2>{title}</h2>{guidance && <p>{guidance}</p>}</div>
+        {!showPlanning && !actualModal && !completed && editable && assignment && activeRelease === undefined && <DeliveryAssistant
+          key={deal.id} dealId={deal.id} onUpdate={() => { state.retry(); retrySchedule(); }}
+          onChoose={awaitingRecovery && schedule ? () => { setCalendarMode("manage"); setCalendarOpen(true); } : undefined} />}
+      </header>
       {hasDeliveryTabs ? <>
         <div className={styles.deliveryTabs} role="tablist" aria-label="交付视图">
           {DELIVERY_TABS.map((tab, index) => <button key={tab} type="button" role="tab"

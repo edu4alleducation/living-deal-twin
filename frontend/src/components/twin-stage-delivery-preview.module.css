@@ -1418,26 +1418,57 @@
   padding-block: 4px;
 }
 
-.deliveryAssistant {
+.assistantDialog {
+  width: min(680px, calc(100vw - 24px));
+  max-height: min(680px, calc(100dvh - 24px));
+  overflow: hidden;
+}
+
+.assistantLayout {
+  display: flex;
+  flex-direction: column;
+  max-height: min(680px, calc(100dvh - 26px));
+}
+
+.assistantLog {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  min-height: 0;
+  padding: 16px;
+}
+
+.assistantLog > div + div {
   margin-top: 16px;
 }
 
-.deliveryAssistant form,
-.deliveryAssistant dl {
+.assistantLog dl,
+.assistantComposer {
   display: grid;
   gap: 8px;
 }
 
-.deliveryAssistant p,
-.deliveryAssistant dd {
-  margin: 4px 0 12px;
+.assistantLog dt { font-weight: 600; }
+
+.assistantLog p,
+.assistantLog dd {
+  margin: 4px 0 10px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.deliveryAssistant a {
+.assistantLog a {
   color: #acd4fa;
   text-decoration: underline;
 }
+
+.assistantComposer {
+  flex: 0 0 auto;
+  padding: 12px 16px 16px;
+  border-top: 1px solid #2b4053;
+}
+
+.assistantComposer > button { justify-self: start; }
 
 .assistantInput {
   display: flex;
@@ -1454,8 +1485,4 @@
   background: #182433;
   color: inherit;
   font: inherit;
-}
-
-.deliveryAssistant form > button {
-  justify-self: start;
 }
