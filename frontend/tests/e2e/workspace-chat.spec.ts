@@ -1036,7 +1036,10 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   const record = () => !reported || restored ? { ...order.record, disruption: null } : { ...order.record, disruption: {
     slot: current.slot, reported: { ...receipt, text: "买方验收员无法按原定时间到场。请比较可行的方案。" }, research_status: "ready",
     buyer: decided ? receipt : undefined,
-    leads: [{ url: source, title: "工业设备视频见证", action: "核对视频见证条件", technique: "video" }],
+    leads: [
+      { url: source, title: "工业设备视频见证", action: "核对视频见证条件", technique: "video" },
+      { url: source, title: "委托现场验收", action: "取得买方授权", technique: "local_representative" },
+    ],
   } };
   const schedule = () => ({ ...initial, available_slots: [current.slot, later], orders: [{ ...order, revision: order.revision + Number(decided) + Number(restored),
     record: record(), assignment: reported && !restored ? { ...current, mode: "remote_pending" } : current,
@@ -1107,6 +1110,10 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   await timeline.getByRole("button", { name: "收起方案" }).click();
   await expect(timeline.getByRole("heading", { name: "比较方案" })).toHaveCount(0);
   await timeline.getByRole("button", { name: "查看并选择方案" }).click();
+  await timeline.getByRole("button", { name: "委托现场代表", exact: true }).click();
+  await expect(timeline.getByText("仅供比较。", { exact: false })).toBeVisible();
+  await expect(timeline.getByText("预览验收时段", { exact: true })).toHaveCount(0);
+  await timeline.getByRole("button", { name: /^视频验收/ }).click();
   await drawer.getByText("知乎调研建议", { exact: true }).click();
   const lead = drawer.getByRole("link", { name: /知乎.*工业设备视频见证/ });
   await expect(lead).toHaveAttribute("href", source);

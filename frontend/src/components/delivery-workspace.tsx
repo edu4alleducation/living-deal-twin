@@ -968,7 +968,10 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     : focus?.recommended_recovery;
   const originalWindow = assignment ? { slot: assignment.slot, assignment, occupied_by: null } : undefined;
   const selectableWindows = windows.filter(window => window.assignment || (!compact && window.occupied_by));
-  const options = activeView === "local" && originalWindow ? [originalWindow, ...selectableWindows] : selectableWindows;
+  const options = activeView === "local" && originalWindow
+    ? [originalWindow, ...selectableWindows.filter(window => Date.parse(window.slot.start) !== Date.parse(originalWindow.slot.start))]
+    : selectableWindows;
+  const showWindowPicker = moving && options.length > 1 && (!compact || activeView === "local");
   const target = moving ? options.find(window => window.slot.start === targetStarts[activeView]) ??
     (activeView === "local" ? originalWindow : defaultWindow ?? options[0]) : undefined;
   const preview = moving ? target?.assignment : activeView === "video" ? assignment : undefined;
@@ -1175,8 +1178,8 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           {!compact && awaitingReplacement && recommended === activeView && preview ?
             <span className="text-xs text-emerald-200">预计最早到货</span> : null}
         </div>
-        {moving && options.length ? <div className="flex flex-wrap items-end gap-3">
-          {(!compact || activeView === "local") && <label className="grid gap-1 text-xs text-slate-300">
+        {showWindowPicker || (activeView === "onsite" && canWrite && options.length > 0) ? <div className="flex flex-wrap items-end gap-3">
+          {showWindowPicker && <label className="grid gap-1 text-xs text-slate-300">
             预览验收时段
             <Dropdown label="预览验收时段" disabled={!canWrite} value={target?.slot.start ?? ""}
               onChange={value => { setTargetStarts({ ...targetStarts, [activeView]: value }); setError(""); }}
@@ -1189,9 +1192,9 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
             双方已同意，确认改期
           </Button> : null}
         </div> : null}
-        {activeView === "local" ?
-          <p className="text-xs text-amber-200">待买方授权并确认代表档期 · 到货时间为预估</p>
-          : null}
+        {activeView === "local" && <p className="text-xs text-amber-200">
+          仅供比较。请先取得买方授权并确认代表能到场。到货时间按代表如期完成验收估算。
+        </p>}
         {compact && (activeView === "video" ? videoSource : activeView === "local" ? localSource : undefined) &&
           <ZhihuRecoverySources leads={activeView === "video" ? (videoSource ? [videoSource] : []) : (localSource ? [localSource] : [])} />}
         {activeView === "video" && awaitingReplacement ? <div className={compact ? styles.recoveryChecks : "flex flex-wrap items-center gap-2 text-sm"}>
