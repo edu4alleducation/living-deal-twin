@@ -430,8 +430,12 @@ def _rehearsal_document(finding: Finding) -> str | None:
     topic = finding.explanation.partition("｜")[0]
     if topic == PUMP_PRESSURE_TOPIC:
         return "PED applicability assessment"
-    if topic in {"重金属检测报告", "铅、镉、汞和六价铬等重金属限制", "包装重金属限制"}:
+    if topic in {"四项重金属限值", "重金属检测报告", "铅、镉、汞和六价铬等重金属限制", "包装重金属限制"}:
         return "Packaging heavy metals test report"
+    if topic == "外包装标识":
+        return "Packaging marking inspection record"
+    if topic == "技术文件保存期":
+        return "Packaging technical documentation retention record"
     return None
 
 

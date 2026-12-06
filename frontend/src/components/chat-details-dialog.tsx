@@ -57,6 +57,7 @@ export function ChatTitleDialog({ target, onClose, onSave }: {
 export type DealPaneRequest = {
   section?: "delivery" | "inspection";
   findingId?: string;
+  task?: { threadId: string; label: string };
   stage?: ChatWorkflowStage;
   automatic?: boolean;
   sequence: number;

@@ -227,8 +227,8 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     router.push(`/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
   }
 
-  const viewDeal = useCallback((section?: DealPaneRequest["section"], findingId?: string) => {
-    setOverviewOpen({ section, findingId, sequence: ++requestSequence.current });
+  const viewDeal = useCallback((section?: DealPaneRequest["section"], findingId?: string, task?: DealPaneRequest["task"]) => {
+    setOverviewOpen({ section, findingId, task, sequence: ++requestSequence.current });
   }, [setOverviewOpen]);
   const returnToChat = useCallback((number?: number) => {
     if (dealId && typeof number === "number") setDeliveryRelease({ dealId, number });

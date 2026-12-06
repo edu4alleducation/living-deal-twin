@@ -14,6 +14,7 @@ import { Icon } from "./ui";
 import type { DealDetail, Job } from "@/lib/product-api/types";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import { getAssessmentGroups } from "@/lib/twin-overview-assessment";
+import type { DealPaneRequest } from "./chat-details-dialog";
 
 type VerificationPanel = Extract<TwinPanel, "requirements" | "risks" | "compliance" | "evidence">;
 
@@ -30,6 +31,7 @@ export type TwinVerificationStageProps = {
   stacked?: boolean;
   progressTarget?: HTMLSpanElement | null;
   findingFocus?: { id: string; sequence: number };
+  task?: DealPaneRequest["task"];
 };
 
 const panelLabels: Record<VerificationPanel, string> = {
@@ -52,7 +54,22 @@ export function activeVerificationJob(job: Job | null | undefined, deal: DealDet
   return Boolean((job && statuses.has(job.status)) || deal.active_jobs.some(item => statuses.has(item.status)));
 }
 
-export function TwinVerificationStage({ deal, state, sectionProps, selected, onSelect, onAskAgent, onProceed, job = null, stacked, progressTarget, findingFocus, onWorkflowPending }: TwinVerificationStageProps) {
+function TaskEvidence({ task, explanation }: { task: NonNullable<DealPaneRequest["task"]>; explanation?: string }) {
+  const [instructions, setInstructions] = useState("");
+  useEffect(() => {
+    const request = new AbortController();
+    void productApi.getConversationTaskGuidance(task.threadId, task.label, request.signal).then(result => {
+      if (!request.signal.aborted) setInstructions(result.text);
+    }).catch(() => {
+      if (!request.signal.aborted) setInstructions("暂时无法读取资料要求。");
+    });
+    return () => request.abort();
+  }, [task]);
+  const details = instructions.split("\n").filter(line => line.trim() && line.trim() !== explanation?.trim()).join("\n");
+  return details ? <p role="status" className={styles.taskEvidence}>{details}</p> : null;
+}
+
+export function TwinVerificationStage({ deal, state, sectionProps, selected, onSelect, onAskAgent, onProceed, job = null, stacked, progressTarget, findingFocus, task, onWorkflowPending }: TwinVerificationStageProps) {
   const panelRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const panelHeadingId = useId();
@@ -64,6 +81,12 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
   const focusedFinding = findingFocus && deal.findings.find(item =>
     item.is_current && (item.id === findingFocus.id || item.check_key === findingFocus.id));
   const focusedId = (activePanel === "requirements" ? focusedFinding?.requirement_id : focusedFinding?.id) ?? findingFocus?.id;
+  const explanation = focusedFinding && (data?.packet?.items.find(item => item.finding_id === focusedFinding.id)?.explanation
+    ?? focusedFinding.explanation);
+  const evidenceGuidance = task && focusedId ? {
+    id: focusedId,
+    content: <TaskEvidence key={findingFocus?.sequence} task={task} explanation={explanation} />,
+  } : undefined;
 
   useEffect(() => {
     if (!focusedId) return;
@@ -157,7 +180,7 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
       >
         <header className={styles.panelHead}><div><h3 id={panelHeadingId}>{panelLabels[activePanel]}</h3></div><span className={styles.inlineStatus} data-pending={pendingForPanel > 0 || undefined}><Icon name={activePanel === "evidence" ? "layers" : pendingForPanel > 0 ? "clock" : "check"} size={14} />{panelStatus}</span></header>
         <div ref={listRef} className={styles.panelScroll} data-assessment-scroll>
-          {activePanel === "requirements" ? <TwinProduct key={`product:${findingFocus?.sequence ?? sectionProps.initialFinding ?? ""}`} deal={deal} sectionProps={sectionProps} /> : <TwinReview key={`${activePanel}:${findingFocus?.sequence ?? sectionProps.initialFinding ?? ""}`} kind={activePanel} deal={deal} data={data} state={state} sectionProps={sectionProps} />}
+          {activePanel === "requirements" ? <TwinProduct key={`product:${findingFocus?.sequence ?? sectionProps.initialFinding ?? ""}`} deal={deal} sectionProps={sectionProps} evidenceGuidance={evidenceGuidance} /> : <TwinReview key={`${activePanel}:${findingFocus?.sequence ?? sectionProps.initialFinding ?? ""}`} kind={activePanel} deal={deal} data={data} state={state} sectionProps={sectionProps} evidenceGuidance={evidenceGuidance} />}
         </div>
       </TwinOverview>
     </div>

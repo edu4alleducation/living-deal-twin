@@ -250,6 +250,53 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
     ))
 
 
+def zhihu_followup_evidence(output: Path) -> None:
+    """Prepare shipment-specific demo replies for common Zhihu follow-ups."""
+    output.mkdir(parents=True, exist_ok=True)
+    common = (
+        "SIMULATED DOCUMENT - DEMO ONLY - NOT FOR FILING",
+        f"Buyer: {BUYER}",
+        f"Shipment reference: {CASE}",
+        "Model: HL-F160 | Quantity: two complete pump assemblies",
+        "Manufacturer: Hualan Pump Systems Ltd. | Destination: Meschede, Germany",
+    )
+    issuer = "Issuer: Zhiqiu Rehearsal Records Office"
+
+    def write(name, title, pages):
+        make_pdf(output / f"{name}.pdf", CASE, title, pages,
+                 organization="Zhiqiu Rehearsal Records Office", footer=CASE, style="verification")
+
+    write("01k-技术文件-机械技术档案", "Machinery technical file", (
+        ("Technical file for the two shipped pump assemblies", (
+            *common,
+            "Holder: Hualan Pump Systems Ltd., Engineering Document Control. Controlled copy: PCE-2612-TF-01, rev A.",
+            "The file covers serials PCE-160-01 and PCE-160-02. It links the overall pump drawings, electrical control diagrams, English operating instructions and the witnessed performance record.",
+            "The risk review addresses moving parts, electrical isolation, lifting and installation, and pressure-containing pump parts. The PED scope rationale is filed as PCE-2612-12-01.",
+            "The EC Declaration is cross-referenced as PCE-2612-09-01. The technical file is available from the holder and retained for at least ten years after the final unit is manufactured.",
+            "Document type: Technical File", issuer, "Record number: PCE-2612-TF-01", "Status: Issued",
+            "Reference: Directive 2006/42/EC, Annex VII. https://eur-lex.europa.eu/eli/dir/2006/42/oj",
+        )),
+    ))
+    write("01l-包装标识与技术文件留存", "Packaging markings and technical records", (
+        ("External crate markings", (
+            *common,
+            "This record covers transport crates PCE-2612-A and PCE-2612-B. Both carry the corresponding package identifier, the PCE-2612 shipment reference and the packer's identification and contact details.",
+            "Packing checked the identifiers against the packing sheet and the component-lot register. The crate runners are laminated plywood throughout. The handling signs describe lifting and storage.",
+            "The packing marks in this demo are shipment identifiers. The product CE marking is covered separately. This record makes no claim that a future EU harmonised packaging label has been applied.",
+            "Responsible party: Hualan Pump Systems Ltd., Export Packaging.",
+            "Document type: Packaging marking inspection record", issuer, "Record number: PCE-2612-PK-02", "Status: Issued",
+        )),
+        ("Packaging technical documentation and retention", (
+            *common,
+            "File holder: Hualan Pump Systems Ltd., Export Packaging. File reference: PK-PCE-2612, rev A. The file identifies the crates and includes the packaging bill of materials, lot map, markings record and the four-metal report PCE-2612-13-01.",
+            "Rehearsal classification: single-use transport packaging with no food-contact use. Retain the technical file and corresponding declaration for five years from the actual EU market-placement date. Record that date when placement occurs. If the classification changes to reusable, review the separate ten-year period.",
+            "Separate machinery retention record: Engineering Document Control holds PCE-2612-TF-01 for at least ten years after the final pump is manufactured. The packaging retention period does not apply to that file.",
+            "Document type: Packaging technical documentation retention record", issuer, "Record number: PCE-2612-PK-03", "Status: Issued",
+            "Reference: Regulation (EU) 2025/40, Article 15 and Annex VII. https://eur-lex.europa.eu/eli/reg/2025/40/oj",
+        )),
+    ))
+
+
 def judge_evidence(output: Path, declaration: Path) -> None:
     """Create the three post-RFQ submissions for the wireless accessory walkthrough."""
     from tempfile import TemporaryDirectory
@@ -339,8 +386,11 @@ if __name__ == "__main__":
     parser.add_argument("--receipt-date", type=date.fromisoformat, default=DEMO_RECEIPT_DATE)
     parser.add_argument("--wireless-monitoring", action="store_true")
     parser.add_argument("--judge-declaration", type=Path, help="Manufacturer PDF for the four-file judge pack")
+    parser.add_argument("--zhihu-followups", action="store_true", help="Build the supplementary PCE Zhihu evidence")
     args = parser.parse_args()
     if args.judge_declaration:
         judge_evidence(args.output, args.judge_declaration)
+    elif args.zhihu_followups:
+        zhihu_followup_evidence(args.output)
     else:
         build(args.output, receipt_date=args.receipt_date, wireless_monitoring=args.wireless_monitoring)

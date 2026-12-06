@@ -355,15 +355,20 @@ test("checklist entries reveal their exact Twin findings on the first click", as
   await expect(detail.getByText(zhihuResult, { exact: true })).toBeVisible();
   await expect(detail.locator("[data-revealed-finding]")).toBeInViewport();
   await expect.poll(() => detail.locator("[data-assessment-scroll]").evaluate(el => el.scrollTop)).toBeGreaterThan(0);
-  await expect(page.getByRole("status").filter({ hasText: "请核对线索所指联系人。" })).toBeVisible();
+  await expect(detail.getByRole("status").filter({ hasText: "请核对线索所指联系人。" })).toBeVisible();
+  await expect(page.getByLabel("聊天记录").getByText("请核对线索所指联系人。")).toHaveCount(0);
   await page.getByRole("button", { name: identity, exact: true }).click();
   await expect(detail.getByRole("button", { name: /买方身份核实.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
   await page.getByRole("button", { name: clearance, exact: true }).click();
   const clearanceRow = detail.locator(`[data-finding-id="${findings[3].id}"]`);
+  const importRow = detail.locator(`[data-finding-id="${findings[2].id}"]`);
+  await expect(clearanceRow).toHaveAttribute("data-expanded", "true");
+  await importRow.getByRole("button", { expanded: false }).click();
+  await expect(importRow).toHaveAttribute("data-expanded", "true");
   await expect(clearanceRow).toHaveAttribute("data-expanded", "true");
   await page.getByRole("button", { name: trade, exact: true }).click();
-  await expect(detail.locator(`[data-finding-id="${findings[2].id}"]`)).toHaveAttribute("data-expanded", "true");
+  await expect(importRow).toHaveAttribute("data-expanded", "true");
   await expect(clearanceRow).not.toHaveAttribute("data-expanded");
   await page.getByRole("button", { name: exportCheck, exact: true }).click();
   await expect(detail.locator('[data-finding-id="market_export"]')).toHaveAttribute("data-expanded", "true");

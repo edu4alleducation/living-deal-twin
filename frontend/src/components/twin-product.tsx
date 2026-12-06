@@ -20,6 +20,7 @@ type SectionProps = Omit<TwinSectionProps, "section">;
 export type TwinProductProps = {
   deal: DealDetail;
   sectionProps: SectionProps;
+  evidenceGuidance?: { id: string; content: ReactNode };
 };
 
 function apiMessage(error: unknown) {
@@ -115,10 +116,12 @@ function RequirementSource({ label, children }: { label: ReactNode; children: Re
   </details>;
 }
 
-export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
-  const [openId, setOpenId] = useState<string | null>(() =>
-    deal.requirements.find(requirement => requirement.id === sectionProps.initialFinding)?.id ??
-    deal.findings.find(finding => finding.is_current && (finding.id === sectionProps.initialFinding || finding.check_key === sectionProps.initialFinding))?.requirement_id ?? null);
+export function TwinProduct({ deal, sectionProps, evidenceGuidance }: TwinProductProps) {
+  const [openIds, setOpenIds] = useState(() => {
+    const target = deal.requirements.find(requirement => requirement.id === sectionProps.initialFinding)?.id ??
+      deal.findings.find(finding => finding.is_current && (finding.id === sectionProps.initialFinding || finding.check_key === sectionProps.initialFinding))?.requirement_id;
+    return new Set(target ? [target] : []);
+  });
   const history = deal.requirements.filter(item => ["rejected", "retired", "superseded"].includes(item.review_status) || item.applicability === "not_applicable");
   const requirements = deal.requirements.filter(item => !history.includes(item));
   const canReview = deal.status === "active" && sectionProps.capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
@@ -130,14 +133,21 @@ export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
   function sourceFor(evidenceId: string) {
     return Array.from(sourceIndex.values()).find(source => source.ids.includes(evidenceId));
   }
+  function toggle(id: string) {
+    setOpenIds(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
 
   return <div data-panel-list="requirements">
     {deal.purchase_schedule?.length ? <div className={styles.purchase}>{deal.purchase_schedule.map(item => {
       const purchaseId = `purchase:${item.evidence_id}`;
       const source = sourceFor(item.evidence_id);
       return <div key={item.evidence_id}>
-        <div className={styles.purchaseRow}><strong>{item.model} × {item.quantity} {/^units?$/i.test(item.unit) ? "件" : item.unit}</strong><span>{deal.product?.sku === item.model ? deal.product.name : item.description}</span><button type="button" onClick={() => setOpenId(openId === purchaseId ? null : purchaseId)} aria-expanded={openId === purchaseId}>采购原文 <Icon name="arrow" size={14} /></button></div>
-        {openId === purchaseId ? <SourceEvidence deal={deal} evidenceId={item.evidence_id} source={source} sectionProps={sectionProps} /> : null}
+        <div className={styles.purchaseRow}><strong>{item.model} × {item.quantity} {/^units?$/i.test(item.unit) ? "件" : item.unit}</strong><span>{deal.product?.sku === item.model ? deal.product.name : item.description}</span><button type="button" onClick={() => toggle(purchaseId)} aria-expanded={openIds.has(purchaseId)}>采购原文 <Icon name="arrow" size={14} /></button></div>
+        {openIds.has(purchaseId) ? <SourceEvidence deal={deal} evidenceId={item.evidence_id} source={source} sectionProps={sectionProps} /> : null}
       </div>;
     })}</div> : null}
     {requirements.length > 0 && <div className={styles.columnHeaders} aria-hidden="true"><span /><div className={styles.summaryCopy}><span>我方可提供</span><span>买方要求</span></div><span /></div>}
@@ -145,10 +155,10 @@ export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
       const finding = requirementFinding(deal, requirement);
       const supported = requirementVerdict(requirement, finding) === "met";
       const label = requirement.label.replace(deal.product?.sku ? deal.product.sku + " · " : "\u0000", "").replace(/water flow/ig, "流量");
-      const expanded = openId === requirement.id;
+      const expanded = openIds.has(requirement.id);
       const sources = Array.from(new Set([requirement.clause_evidence_id, ...(finding ? findingEvidenceIds(finding) : [])].filter((id): id is string => Boolean(id))));
       return <article className={styles.requirement} key={requirement.id} data-requirement-id={requirement.id}>
-        <button type="button" className={styles.row} aria-label={`我方可提供：${supported ? "已有证据支持" : "待核验"}；买方要求：${label}`} aria-expanded={expanded} aria-controls={`verification-requirement-${requirement.id}`} onClick={() => setOpenId(expanded ? null : requirement.id)}>
+        <button type="button" className={styles.row} aria-label={`我方可提供：${supported ? "已有证据支持" : "待核验"}；买方要求：${label}`} aria-expanded={expanded} aria-controls={`verification-requirement-${requirement.id}`} onClick={() => toggle(requirement.id)}>
           <span className={styles.circleTick}>{supported ? <Icon name="check" size={15} /> : <Icon name="clock" size={15} />}</span>
           <span className={styles.summaryCopy}><span className={styles.summaryField}><strong>{supported ? "已有证据支持" : "待核验"}</strong></span><span className={styles.summaryField}><strong>{label}</strong></span></span>
           <span className={styles.chevron}><Icon name="chevron" size={15} /></span>
@@ -156,6 +166,7 @@ export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
         <div className={styles.detail} id={`verification-requirement-${requirement.id}`} hidden={!expanded}>
           {expanded ? <>
           <dl><dt>核验说明</dt><dd>{displayBusinessText(packetExplanation(sectionProps, finding)) ?? "尚无核验结果"}</dd>{requirement.test_conditions?.length ? <><dt>测试条件</dt><dd>{requirement.test_conditions.join("、")}</dd></> : null}</dl>
+          {evidenceGuidance?.id === requirement.id && evidenceGuidance.content}
           <div className={styles.sources}><span>来源</span>{sources.map(evidenceId => <RequirementSource key={evidenceId} label={<><Icon name="quote" size={13} />{sourceTitle(deal, evidenceId, requirement)}</>}><SourceEvidence deal={deal} evidenceId={evidenceId} source={sourceFor(evidenceId)} sectionProps={sectionProps} /></RequirementSource>)}</div>
           {sectionProps.nativeEvidence && deal.status === "active" && sectionProps.capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence") && requirement.review_status !== "proposed" && ["buyer_document", "documented_minimum_performance"].includes(requirement.rule_type ?? "") ? <Button type="button" tone="quiet" disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onEvaluateRequirement(requirement.id)}>上传核验资料</Button> : null}
           {canReview ? <div className={styles.review}><RequirementReviewForm requirement={requirement} busy={sectionProps.busyAction !== null} onReview={sectionProps.onReviewRequirement} /></div> : null}

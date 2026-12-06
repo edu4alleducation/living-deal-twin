@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import { useSession } from "@/components/app-shell";
 import { TradeEvidenceForm, useDeliveryCase } from "@/components/delivery-workspace";
@@ -32,6 +32,7 @@ export type TwinReviewProps = {
   data: DeliveryCase | null;
   state: ReturnType<typeof useDeliveryCase>;
   sectionProps: SectionProps;
+  evidenceGuidance?: { id: string; content: ReactNode };
 };
 
 type Provider = "opensanctions" | "zhihu" | "eu" | "trade" | "clipboard" | "document" | "file";
@@ -370,7 +371,7 @@ function RiskAcceptance({ deal, data, finding, state, sectionProps }: { deal: De
   </form>;
 }
 
-function ReviewRow({ kind, entry, deal, data, state, sources, sectionProps, expanded, detailId, onToggle }: {
+function ReviewRow({ kind, entry, deal, data, state, sources, sectionProps, expanded, detailId, onToggle, guidance }: {
   kind: ReviewKind;
   entry: ReviewEntry;
   deal: DealDetail;
@@ -381,6 +382,7 @@ function ReviewRow({ kind, entry, deal, data, state, sources, sectionProps, expa
   expanded: boolean;
   detailId: string;
   onToggle: () => void;
+  guidance?: ReactNode;
 }) {
   const appearance = sourceAppearance(entry.title, `${entry.source} ${entry.evidenceSource?.kind ?? ""}`, kind, entry.sourceKey);
   const evidence = kind === "evidence";
@@ -396,6 +398,7 @@ function ReviewRow({ kind, entry, deal, data, state, sources, sectionProps, expa
     <div id={detailId} className={styles.detail} hidden={!expanded}>
       {expanded ? <>
         {entry.result ? <p className={styles.result}>{entry.result}</p> : null}
+        {guidance}
         {entry.finding?.comparison ? <dl className={styles.facts}><div><dt>要求</dt><dd>{entry.finding.comparison.required}{entry.finding.comparison.unit ? ` ${entry.finding.comparison.unit}` : ""}</dd></div><div><dt>已有结果</dt><dd>{entry.finding.comparison.observed ?? "未提供"}{entry.finding.comparison.unit ? ` ${entry.finding.comparison.unit}` : ""}</dd></div></dl> : null}
         {evidence ? entry.evidenceSource?.ids.map((id, index) => <InlineEvidenceRecord key={id} deal={deal} evidenceId={id} source={entry.evidenceSource} sectionProps={sectionProps} showDocumentActions={index === 0} />) : entry.finding ? kind === "risks" ? <VerificationDisclosure deal={deal} finding={entry.finding} sources={sources} sectionProps={sectionProps} /> : <FindingSources deal={deal} finding={entry.finding} sources={sources} sectionProps={sectionProps} /> : null}
         {data && entry.screeningCheck && !entry.finding ? <ScreeningApproval deal={deal} data={data} check={entry.screeningCheck} state={state} sectionProps={sectionProps} /> : null}
@@ -411,7 +414,7 @@ function ReviewRow({ kind, entry, deal, data, state, sources, sectionProps, expa
   </article>;
 }
 
-function ReviewGroup({ entries, kind, deal, data, state, sources, sectionProps, openId, idPrefix, onToggle }: {
+function ReviewGroup({ entries, kind, deal, data, state, sources, sectionProps, openIds, idPrefix, onToggle, evidenceGuidance }: {
   entries: ReviewEntry[];
   kind: ReviewKind;
   deal: DealDetail;
@@ -419,15 +422,17 @@ function ReviewGroup({ entries, kind, deal, data, state, sources, sectionProps, 
   state: ReturnType<typeof useDeliveryCase>;
   sources: EvidenceSource[];
   sectionProps: SectionProps;
-  openId: string | null;
+  openIds: Set<string>;
   idPrefix: string;
   onToggle: (id: string) => void;
+  evidenceGuidance?: TwinReviewProps["evidenceGuidance"];
 }) {
   if (!entries.length) return <p className={detailStyles.panelMeta}>当前没有可显示的核验记录。</p>;
   return <div className={styles.list} data-panel-list={kind}>{entries.map((entry, index) => {
     const rowId = `${idPrefix}-${kind}-${entry.id}-${index}`;
     return <ReviewRow key={entry.id} kind={kind} entry={entry} deal={deal} data={data} state={state} sources={sources} sectionProps={sectionProps}
-      expanded={openId === entry.id} detailId={`${rowId}-detail`} onToggle={() => onToggle(entry.id)} />;
+      guidance={evidenceGuidance && (entry.id === evidenceGuidance.id || entry.sourceKey === evidenceGuidance.id) ? evidenceGuidance.content : undefined}
+      expanded={openIds.has(entry.id)} detailId={`${rowId}-detail`} onToggle={() => onToggle(entry.id)} />;
   })}</div>;
 }
 
@@ -474,7 +479,7 @@ function evidenceEntries(deal: DealDetail, sources: EvidenceSource[]) {
   });
 }
 
-export function TwinReview({ kind, deal, data, state, sectionProps }: TwinReviewProps) {
+export function TwinReview({ kind, deal, data, state, sectionProps, evidenceGuidance }: TwinReviewProps) {
   const idPrefix = useId().replace(/:/g, "");
   const sources = useEvidenceIndex(deal);
   const entries: ReviewEntry[] = kind === "evidence" ? evidenceEntries(deal, sources) : findingEntries(deal, data?.packet, kind, sources);
@@ -488,13 +493,17 @@ export function TwinReview({ kind, deal, data, state, sectionProps }: TwinReview
         provider: "document", isFile: false, status: "needs_info", sourceKey: check, tradeCheck: check });
     }
   }
-  const [expanded, setExpanded] = useState<{ id: string | null }>();
+  const [expanded, setExpanded] = useState<Set<string>>();
   const target = entries.find(entry => entry.id === sectionProps.initialFinding || entry.sourceKey === sectionProps.initialFinding);
-  const openId = expanded ? expanded.id : target?.id ?? null;
+  const openIds = expanded ?? new Set(target ? [target.id] : []);
   const ordered = kind === "evidence" ? entries : [...entries].sort((a, b) => Number(b.status === "flagged" || b.status === "needs_info") - Number(a.status === "flagged" || a.status === "needs_info"));
   const label = kind === "risks" ? "风险核验记录" : kind === "compliance" ? "合规核验记录" : "证据来源记录";
   return <div className={styles.preview} data-kind={kind} aria-label={label}>
-    <ReviewGroup entries={ordered} kind={kind} deal={deal} data={data} state={state} sources={sources} sectionProps={sectionProps} openId={openId} idPrefix={idPrefix}
-      onToggle={id => setExpanded({ id: openId === id ? null : id })} />
+    <ReviewGroup entries={ordered} kind={kind} deal={deal} data={data} state={state} sources={sources} sectionProps={sectionProps} openIds={openIds} idPrefix={idPrefix}
+      evidenceGuidance={evidenceGuidance} onToggle={id => setExpanded(current => {
+        const next = new Set(current ?? openIds);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+      })} />
   </div>;
 }

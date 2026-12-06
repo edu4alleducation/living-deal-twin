@@ -1714,10 +1714,18 @@ def test_pump_pressure_lead_requires_a_live_zhihu_passage_about_scope():
 
 
 @pytest.mark.parametrize(("provisioned", "matching_reference"), [(True, True), (True, False), (False, True)])
-def test_structured_ped_rehearsal_auto_verification_is_shipment_scoped(webhooks, provisioned, matching_reference):
+@pytest.mark.parametrize(("topic", "document_type"), [
+    ("机械指令与承压设备指令（PED）适用性", "PED applicability assessment"),
+    ("四项重金属限值", "Packaging heavy metals test report"),
+    ("外包装标识", "Packaging marking inspection record"),
+    ("技术文件保存期", "Packaging technical documentation retention record"),
+])
+def test_structured_rehearsal_auto_verification_is_shipment_scoped(
+    webhooks, provisioned, matching_reference, topic, document_type,
+):
     from app.db.models import Opportunity, Workspace
     from app.db.workflows import EvidenceDocument
-    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, PUMP_PRESSURE_TOPIC, submit_discovery_reply
+    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, submit_discovery_reply
     from app.integrations.feishu_documents import _new_finding
 
     *_, sessions = webhooks
@@ -1735,25 +1743,25 @@ def test_structured_ped_rehearsal_auto_verification_is_shipment_scoped(webhooks,
                 "demo_baseline": {"enabled": True},
                 "demo_catalog_company_id": str(deal.manufacturer_company_id),
             }
-        _new_finding(db, deal, check="compliance_followup_test_ped", kind=DISCOVERY_FOLLOWUP,
-                     explanation=f"{PUMP_PRESSURE_TOPIC}｜待核对适用性。", evidence=[])
-        task = f"确认{PUMP_PRESSURE_TOPIC}"
+        _new_finding(db, deal, check="compliance_followup_test_record", kind=DISCOVERY_FOLLOWUP,
+                     explanation=f"{topic}｜待核对适用性。", evidence=[])
+        task = f"确认{topic}"
         if provisioned and matching_reference:
             old_attachment = _text_pdf(["SIMULATION ONLY", "Buyer: Audit Buyer", "Model: P100"])
-            old = submit_discovery_reply(db, ACTOR, deal, task, "old-ped.pdf", old_attachment)
+            old = submit_discovery_reply(db, ACTOR, deal, task, "old-record.pdf", old_attachment)
             assert old.needs_review
         reference = "AUDIT-RFQ-781" if matching_reference else "OTHER-RFQ-782"
         attachment = _text_pdf([
             "SIMULATION ONLY", "Buyer: Audit Buyer", f"Shipment reference: {reference}", "Model: P100",
-            "Document type: PED applicability assessment", "Issuer: Zhiqiu Rehearsal Records Office",
-            "Record number: PED-781", "Status: Issued",
+            f"Document type: {document_type}", "Issuer: Zhiqiu Rehearsal Records Office",
+            "Record number: RECORD-781", "Status: Issued",
         ])
-        result = submit_discovery_reply(db, ACTOR, deal, task, "ped.pdf", attachment)
+        result = submit_discovery_reply(db, ACTOR, deal, task, "record.pdf", attachment)
         assert result.verified == (provisioned and matching_reference)
         assert result.needs_review != result.verified
         if result.verified:
             old_document = db.scalar(select(EvidenceDocument).where(
-                EvidenceDocument.deal_id == deal.id, EvidenceDocument.filename == "old-ped.pdf",
+                EvidenceDocument.deal_id == deal.id, EvidenceDocument.filename == "old-record.pdf",
             ))
             assert old_document.review_state == "rejected"
 

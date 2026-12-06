@@ -18,6 +18,7 @@ import { DealChatActions } from "./deal-chat-actions";
 import { EvidenceRejection, ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { useSession } from "./app-shell";
 import { PendingDiscoveries, ReplyBody, ReplyChoices, ReplySourceDisclosure, type ReplyChoice } from "./workspace-chat-reply";
+import type { DealPaneRequest } from "./chat-details-dialog";
 import styles from "./workspace-chat.module.css";
 
 const RequirementReviewForm = dynamic(() => import("./twin-detail-sections").then(module => module.RequirementReviewForm));
@@ -73,15 +74,17 @@ function suggestedReviewTask(answer: Feed["items"][number] | undefined) {
   return typeof label === "string" && Object.hasOwn(tradeTaskKeys, label) ? label : "";
 }
 
-function SelectedTask({ threadId, task, guidanceId, disabled, inline, onRemove, onApprove, onViewFinding, children }: {
+function SelectedTask({ threadId, task, guidanceId, disabled, inline, showGuidance, onRemove, onApprove, onViewFinding, children }: {
   threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
   inline: boolean;
+  showGuidance: boolean;
   onApprove?: () => void;
   onViewFinding?: () => void;
   children?: ReactNode;
 }) {
   const [guidance, setGuidance] = useState("");
   useEffect(() => {
+    if (!showGuidance) return;
     const request = new AbortController();
     void productApi.getConversationTaskGuidance(threadId, task, request.signal).then(result => {
       if (!request.signal.aborted) setGuidance(result.text);
@@ -89,15 +92,15 @@ function SelectedTask({ threadId, task, guidanceId, disabled, inline, onRemove, 
       if (!request.signal.aborted) setGuidance("暂时无法读取指引，请重试。");
     });
     return () => request.abort();
-  }, [threadId, task]);
+  }, [threadId, task, showGuidance]);
   return <div className={`${styles.attachment} ${styles.selectedTask} ${styles.taskMention}`}>
     <div>
       {!inline && <span>待处理 · {task}</span>}
-      <div id={guidanceId} className={styles.taskGuidance} role="status">
+      {showGuidance && <div id={guidanceId} className={styles.taskGuidance} role="status">
         {guidance || "正在读取任务要求…"}
-      </div>
+      </div>}
       {onViewFinding && <button type="button" className={styles.findingLink} onClick={onViewFinding}>查看核验记录</button>}
-      {guidance && onApprove && <div className={styles.taskDecision}>
+      {(guidance || !showGuidance) && onApprove && <div className={styles.taskDecision}>
         <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
         <button type="button" disabled={disabled} onClick={onRemove}>暂不批准</button>
       </div>}
@@ -205,7 +208,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   workflowPending?: boolean;
   verificationReady?: boolean;
   onBuyerProof?: (proof: { id: string; acceptedOn: string | null } | undefined) => void;
-  onViewDeal?: (section?: "delivery" | "inspection", findingId?: string) => void;
+  onViewDeal?: (section?: "delivery" | "inspection", findingId?: string, task?: DealPaneRequest["task"]) => void;
   pinnedDetails?: boolean;
   dealHeadingTarget?: HTMLElement | null;
   viewedStage?: ChatWorkflowStage;
@@ -313,10 +316,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }
   const requestedFinding = taskReveal?.label === task ? findingTarget(task) : undefined;
   useEffect(() => {
-    if (!taskReveal || !requestedFinding || !onViewDeal || revealedTask.current === taskReveal) return;
+    if (!taskReveal || !requestedFinding || !threadId || !onViewDeal || revealedTask.current === taskReveal) return;
     revealedTask.current = taskReveal;
-    onViewDeal(undefined, requestedFinding);
-  }, [onViewDeal, taskReveal, requestedFinding]);
+    onViewDeal(undefined, requestedFinding, { threadId, label: taskReveal.label });
+  }, [onViewDeal, taskReveal, requestedFinding, threadId]);
   useEffect(() => {
     if (!dealId || !feed || !delivery || !submittedUploads.current.size || !onViewDeal) return;
     let findingId: string | undefined;
@@ -920,9 +923,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const home = Boolean(welcome);
   const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
+  const taskFinding = findingTarget(task);
+  const guidanceInPane = Boolean(pinnedDetails && taskFinding && onViewDeal);
   const selectedTaskPanel = task && threadId && !reportDelay && <SelectedTask key={`${task}:${shipmentDocument ?? followupDocument ?? ""}`} threadId={threadId} task={task}
-        guidanceId={taskGuidanceId} disabled={replying} inline={inlineWorkflow}
-        onViewFinding={openFinding(task)}
+        guidanceId={taskGuidanceId} disabled={replying} inline={inlineWorkflow} showGuidance={!guidanceInPane}
+        onViewFinding={guidanceInPane ? () => setTaskReveal({ label: task }) : openFinding(task)}
         onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
         onRemove={() => { request.current = null; setTask(""); }}>
         {dealId && delivery && requirementDetail && requirementReview && session && session.role !== "viewer" &&
@@ -1167,7 +1172,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
           disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
         <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
-          aria-describedby={task && threadId && !reportDelay ? taskGuidanceId : undefined}
+          aria-describedby={task && threadId && !reportDelay && !guidanceInPane ? taskGuidanceId : undefined}
           aria-controls={showQuickQuestions ? quickQuestionsId : undefined}
           onKeyUp={event => { if (event.key === "Tab" && !draft) setQuickQuestionsOpen(true); }}
           onClick={() => setQuickQuestionsOpen(!draft)}

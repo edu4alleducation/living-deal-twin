@@ -385,6 +385,7 @@
 .main[data-pinned] .orbitWorkspace section { height: 100%; min-height: 0; padding: .8rem 1rem; }
 .main[data-pinned] .panelScroll { flex: 1 1 auto; }
 .panelScroll [data-revealed-finding] { background-color: #25456766; border-radius: .55rem; }
+.taskEvidence { margin: .5rem 0; color: #c5d8ed; font-size: inherit; line-height: 1.5; white-space: pre-line; }
 
 .stageNavTarget { position: relative; display: inline-grid; }
 .stageProgressSlot {
