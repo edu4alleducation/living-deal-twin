@@ -379,7 +379,7 @@
 .page[data-split] .stage {
   width: 100%;
   min-width: 0;
-  padding: .95rem clamp(1rem, 1.65vw, 1.65rem) 1.25rem;
+  padding: .5rem clamp(1rem, 1.65vw, 1.65rem) 1.25rem;
   background: radial-gradient(ellipse at 60% 24%, #1a293b, #111925 70%);
 }
 
