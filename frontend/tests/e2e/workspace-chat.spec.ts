@@ -205,6 +205,9 @@ test("focusing the empty composer shows quick questions until the user types", a
   await expect(menu).toHaveCount(0);
   await input.click();
   await expect(menu.getByRole("button", { name: "买方已确认了吗？" })).toBeVisible();
+  const menuBounds = (await menu.boundingBox())!;
+  const composerBounds = (await composer.boundingBox())!;
+  expect(composerBounds.y - (menuBounds.y + menuBounds.height)).toBeGreaterThanOrEqual(6);
   await input.press("Escape");
   await expect(menu).toHaveCount(0);
   await input.click();
@@ -471,9 +474,11 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   const detailsBounds = await preview.boundingBox();
+  await expect(preview.locator("..")).toHaveCSS("isolation", "isolate");
   const chatBounds = await composer.boundingBox();
   await page.getByRole("button", { name: "对话", exact: true }).click();
   await expect(drawer).toBeVisible();
+  await expect(drawer).toHaveCSS("opacity", "1");
   const pickerBounds = (await drawer.boundingBox())!;
   expect(pickerBounds.x).toBeGreaterThanOrEqual(detailsBounds!.x - 1);
   expect(await composer.boundingBox()).toEqual(chatBounds);

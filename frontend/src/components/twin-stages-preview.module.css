@@ -74,7 +74,7 @@
 .planningRow strong { font-size:13px; font-weight:500; }
 .planningRow p { margin:3px 0 0; font-size:11px; color:#8e9fb2; }
 .verificationFooter { display:flex; flex-shrink:0; justify-content:flex-end; align-items:center; margin-top:16px; }
-.orbitAction { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:.45rem; }
+.orbitAction { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:.45rem; margin-block-start:.65rem; }
 .quoteSection { margin-top:0; padding:0; }
 .sectionHead h2 { font-size:18px; }
 .sectionHead h3 { margin:0; font-size:17px; font-weight:500; }
@@ -352,8 +352,8 @@
 .main[data-pinned] .stageStep { padding-inline: clamp(.35rem, .7vw, .75rem); white-space: nowrap; }
 .main[data-pinned] .stageStep[data-state="future"] { opacity: 1; color: #8c9db3; }
 .main[data-pinned] > .quotationWorkspace { min-height: 0; overflow: clip; padding: 5px; }
-.main[data-pinned] > .buyerWorkspace { min-height: 0; overflow: auto; }
-.main[data-pinned] .orbitWorkspace { display: flex; flex: 1 1 0; min-height: 0; margin: 0; }
+.main[data-pinned] > .buyerWorkspace { min-height: 0; overflow: auto; padding: 5px; }
+.main[data-pinned] .orbitWorkspace { display: flex; flex: 1 1 0; min-height: 0; margin: 0; padding: 0 8px 8px; }
 .main[data-pinned] .orbitWorkspace > [data-stacked] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -408,5 +408,3 @@
 .stageProgress svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 1.8; }
 .stageProgress circle:first-child { stroke: #3a5169; }
 .stageProgress circle:last-child { stroke: #81b2d4; stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
-.stageProgress[data-complete] { color: #d4ffed; box-shadow: 0 0 1rem #52e4b476; }
-.stageProgress[data-complete] circle:last-child { stroke: #85efc6; }

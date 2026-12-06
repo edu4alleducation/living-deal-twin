@@ -129,12 +129,12 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
   const progressComplete = Boolean(data && checked === denominator && !data.blockers.length && !data.screening_hold && !hasActiveJob);
   return <>
     {progressTarget && denominator > 0 && createPortal(
-      <span className={styles.stageProgress} data-complete={progressComplete || undefined} role="progressbar" aria-label="核验进度"
+      <span className={progressComplete ? handoverStyles.approvedPill : styles.stageProgress} role="progressbar" aria-label="核验进度"
         aria-valuemin={0} aria-valuemax={denominator} aria-valuenow={checked} aria-valuetext={`${checked}/${denominator} 已解决`}>
-        <svg viewBox="0 0 40 40" aria-hidden="true">
+        {!progressComplete && <svg viewBox="0 0 40 40" aria-hidden="true">
           <circle cx="20" cy="20" r="17" />
           <circle cx="20" cy="20" r="17" pathLength="100" strokeDasharray={`${100 * checked / denominator} 100`} />
-        </svg>
+        </svg>}
         <span aria-hidden="true">{checked}/{denominator}</span>
       </span>, progressTarget)}
     <div className={styles.orbitWorkspace}>

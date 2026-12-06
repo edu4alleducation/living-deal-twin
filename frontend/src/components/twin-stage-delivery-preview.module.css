@@ -87,20 +87,20 @@
 
 .card::before,
 .timelineCard::before {
-  top: -1px;
-  left: -1px;
+  top: -5px;
+  left: -5px;
   border-right: 0;
   border-bottom: 0;
-  border-top-left-radius: inherit;
+  border-radius: 15px 0 0;
 }
 
 .card::after,
 .timelineCard::after {
-  right: -1px;
-  bottom: -1px;
+  right: -5px;
+  bottom: -5px;
   border-top: 0;
   border-left: 0;
-  border-bottom-right-radius: inherit;
+  border-radius: 0 0 15px;
 }
 
 .cardScroll {
