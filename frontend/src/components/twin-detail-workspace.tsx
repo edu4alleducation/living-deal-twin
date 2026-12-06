@@ -1,5 +1,7 @@
 "use client";
 
+import { createPortal } from "react-dom";
+
 import { SourceExcerpt } from "./source-excerpt";
 
 import Link from "next/link";
@@ -24,6 +26,7 @@ import stageStyles from "./twin-stages-preview.module.css";
 import { TwinVerificationStage } from "./twin-verification-stage";
 import { TwinQuoteStage } from "./twin-stage-quote";
 import { TwinBuyerStage } from "./twin-stage-buyer";
+import type { DealPaneRequest } from "./chat-details-dialog";
 import { TwinDeliveryStage } from "./twin-stage-delivery";
 
 function apiMessage(error: unknown, fallback: string) {
@@ -48,6 +51,7 @@ type TwinDetailProps = {
   feishuUpload?: boolean;
   initialWorkflow?: boolean;
   initialDelivery?: boolean;
+  initialChecklist?: boolean;
   initialStage?: "quote" | "buyer";
   initialRelease?: number;
 };
@@ -60,7 +64,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
 
 type WorkflowTab = "overview" | "verification" | "commercial" | "quote" | "buyer" | "delivery" | "activity";
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialStage, initialRelease, embedded = false, onReturnToChat }: TwinDetailProps & { embedded?: boolean; onReturnToChat?: (release?: number) => void }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialChecklist, initialStage, initialRelease, embedded = false, pinned = false, toolsTarget, request, onReturnToChat }: TwinDetailProps & { embedded?: boolean; pinned?: boolean; toolsTarget?: HTMLElement | null; request?: DealPaneRequest | null; onReturnToChat?: (release?: number) => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -70,6 +74,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [loading, setLoading] = useState(() => !peekApiRead("getDeal", dealId));
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const [findingFocus, setFindingFocus] = useState<{ id: string; sequence: number } | undefined>(
+    initialFinding ? { id: initialFinding, sequence: 0 } : undefined,
+  );
+  const handledNavigation = useRef<number | undefined>(undefined);
+  const uploadFocusSequence = useRef(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(initialPanel ?? null);
   const [activeTab, setActiveTab] = useState<WorkflowTab>(initialStage ?? (initialWorkflow || initialDelivery ? "commercial" : initialFinding || initialEvidence || initialRequirements || initialPanel ? "overview" : "commercial"));
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, true);
@@ -124,12 +133,28 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   }, [currentTab]);
 
   useEffect(() => {
+    if (!request || request.sequence === handledNavigation.current || !deal) return;
+    if (request.findingId) {
+      const section = sectionForFinding(deal, request.findingId);
+      if (!section) return;
+      selectSection(section, { reveal: false });
+      setFindingFocus({ id: request.findingId, sequence: request.sequence });
+    } else if (request.section) {
+      setActiveTab("delivery");
+    }
+    handledNavigation.current = request.sequence;
+  }, [deal, request, selectSection]);
+
+  useEffect(() => {
     let cancelled = false;
     productApi.getDeal(dealId).then((result) => {
       if (cancelled) return;
       setDeal(current => current?.id === result.id && current.revision > result.revision ? current : result);
       const findingSection = initialEvidence ? "evidence" : initialRequirements ? "requirements" : sectionForFinding(result, initialFinding);
-      if (findingSection) selectSection(findingSection);
+      if (findingSection && !handledNavigation.current) {
+        selectSection(findingSection, { reveal: false });
+        handledNavigation.current = -1;
+      }
       setError(null);
       setLoading(false);
     }).catch((reason: unknown) => {
@@ -237,10 +262,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   }, [dealId, setClaims]);
 
   const refreshAfterJob = useCallback(async () => {
-    await loadDeal();
+    const updated = await loadDeal();
     setJob(null);
     setReviewClaimId(null);
     setClaims([]);
+    return updated;
   }, [loadDeal, setReviewClaimId, setClaims]);
 
   const pollJob = useCallback(async (jobId: string, stayInDelivery = false, quiet = false) => {
@@ -265,8 +291,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
           return;
         }
         if (next.status === "succeeded") {
-          await refreshAfterJob();
-          return;
+          return await refreshAfterJob();
         }
         if (next.status === "failed") {
           setJob(null);
@@ -367,6 +392,18 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     setBusyAction(intent.requirementId ?? intent.actionId ?? "evidence-upload");
     setError(null);
     setJob(null);
+    function showNewResolution(updated: DealDetail | null) {
+      if (!updated || !deal) return false;
+      const wasMet = new Set(deal.findings.filter(item => item.is_current && item.status === "met")
+        .map(item => item.requirement_id ?? item.check_key));
+      const finding = updated.findings.find(item => item.is_current && item.status === "met" &&
+        !wasMet.has(item.requirement_id ?? item.check_key));
+      const section = finding && sectionForFinding(updated, finding.id);
+      if (!finding || !section) return false;
+      selectSection(section, { reveal: false });
+      setFindingFocus({ id: finding.id, sequence: --uploadFocusSequence.current });
+      return true;
+    }
     try {
       const file = await resolveFile();
       if (file.size === 0 || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
@@ -378,6 +415,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       if (intent.requirementId) {
         const updated = await productApi.evaluateRequirementDocument(deal.id, intent.requirementId, deal.revision, file);
         setDeal(updated);
+        showNewResolution(updated);
         return true;
       }
       if (intent.feishu) {
@@ -387,7 +425,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
           if (receipt.status !== "queued") {
             invalidateApiRead("getDeal", deal.id);
             const updated = await loadDeal();
-            if (updated && receipt.finding_status === "unresolved") selectSection("evidence");
+            if (!showNewResolution(updated) && updated && receipt.finding_status === "unresolved") selectSection("evidence");
             if (receipt.status !== "checked") setError(receipt.message || "文件未通过核验。");
             return true;
           }
@@ -400,8 +438,8 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         file,
         actionId: intent.actionId,
       });
-      await pollJob(accepted.job_id, intent.deliveryReceipt);
-      if (nativeEvidence && !intent.deliveryReceipt) selectSection("evidence");
+      const updated = await pollJob(accepted.job_id, intent.deliveryReceipt);
+      if (nativeEvidence && !intent.deliveryReceipt && !showNewResolution(updated ?? null)) selectSection("evidence");
       return true;
     } catch (reason) {
       setError(apiMessage(reason, "文件上传未能完成。"));
@@ -493,7 +531,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const askAgent = onReturnToChat ?? openChat;
   const changedDelivery = (updated: NonNullable<typeof delivery>) => { deliveryCase.setData(updated); void loadDeal(); };
   const sectionProps = {
-    initialFinding, deal, packet: delivery?.packet, busyAction,
+    initialFinding: findingFocus?.id, deal, packet: delivery?.packet, busyAction,
     capabilities: sessionState.session?.capabilities ?? [], nativeEvidence, reviewDocumentId,
     onSelectDocumentReview: setReviewDocumentId, onReviewDocument: reviewDocument,
     onEvidence: openEvidence, onDocument: openDocument, onUpload: beginUpload,
@@ -503,32 +541,36 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     evidenceReview: panel === "evidence" && !nativeEvidence && (claims.length > 0 || claimsLoading) ?
       <div ref={reviewRef}><ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} /></div> : null,
   };
+  const tools = <div className={stageStyles.tools}>
+    <button type="button" className={stageStyles.quietTool} aria-expanded={currentTab === "activity"} onClick={() => {
+      if (currentTab === "activity") setActiveTab(returnFromActivity.current);
+      else { returnFromActivity.current = currentTab; setActiveTab("activity"); }
+    }}><Icon name="clock" size={17} />活动记录</button>
+    <button type="button" className={stageStyles.refreshTool} aria-label="刷新" title="刷新"
+      disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")}
+      onClick={() => void requestRefresh()}><Icon name="refresh" size={17} /></button>
+  </div>;
   return <div className={[styles.page, stageStyles.shell, embedded ? styles.embedded : ""].filter(Boolean).join(" ")}>
-    <div className={stageStyles.main} data-stage={stageIndex} style={{height:"100%",display:"flex",flexDirection:"column",minHeight:0,paddingBottom:0}}>
-      <div className={stageStyles.toolbar} data-embedded={embedded || undefined}>
+    <div className={stageStyles.main} data-stage={stageIndex} data-pinned={pinned || undefined} style={{height:"100%",display:"flex",flexDirection:"column",minHeight:0,paddingBottom:0}}>
+      {pinned ? toolsTarget && createPortal(tools, toolsTarget) : <div className={stageStyles.toolbar} data-embedded={embedded || undefined}>
         {!embedded ? <Link href={companyBack ?? "/twins"} prefetch={false} className={stageStyles.back}><span>←</span>{companyBack ? "返回公司资料" : "全部商机"}</Link> : <span />}
-        <div className={stageStyles.tools}>
-          <button type="button" className={stageStyles.quietTool} aria-expanded={currentTab === "activity"} onClick={() => {
-            if (currentTab === "activity") setActiveTab(returnFromActivity.current);
-            else { returnFromActivity.current = currentTab; setActiveTab("activity"); }
-          }}><Icon name="clock" size={17} />活动记录</button>
-          <button type="button" className={stageStyles.refreshTool} aria-label="刷新" title="刷新" disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} onClick={() => void requestRefresh()}><Icon name="refresh" size={17} /></button>
-        </div>
-      </div>
+        {tools}
+      </div>}
       <header className={stageStyles.heading} style={{flexShrink:0}}>
-        <div className={stageStyles.titleRow}><h1>{deal.title}</h1><span className={stageStyles.stageLabel}>{deal.status === "archived" ? "已归档" : deal.delivery_completed ? "交付完成" : workflowSteps[progress].title}</span></div>
-        <div className={stageStyles.headerBottom}><TwinCounterparty deal={deal} compact className={stageStyles.company} /><nav className={stageStyles.stageNav} aria-label="商机阶段">
+        {!pinned && <div className={stageStyles.titleRow}><h1>{deal.title}</h1><span className={stageStyles.stageLabel}>{deal.status === "archived" ? "已归档" : deal.delivery_completed ? "交付完成" : workflowSteps[progress].title}</span></div>}
+        <div className={stageStyles.headerBottom}>{!pinned && <TwinCounterparty deal={deal} compact className={stageStyles.company} />}<nav className={stageStyles.stageNav} aria-label="商机阶段">
           {workflowSteps.map((step,index) => <span className={stageStyles.stageNavItem} key={step.id}><button type="button" disabled={!step.reached} aria-current={currentTab !== "activity" && stageIndex === index ? "step" : undefined} className={stageStyles.stageStep} data-state={index < progress || deal.delivery_completed ? "done" : index === progress ? "current" : "future"} title={step.reached ? step.title : `完成${workflowSteps[index-1]?.title}后开启`} onClick={() => setActiveTab(step.id)}>{step.title}</button>{index < workflowSteps.length-1 && <span className={stageStyles.stageSeparator} aria-hidden="true">»</span>}</span>)}
         </nav></div>
       </header>
       {feishuUpload && <div className={styles.notice}><span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span><Button disabled={!canUpload || busyAction !== null} onClick={() => beginUpload(undefined,true)}>上传资料</Button></div>}
       {error && <p role="alert">{error}</p>}
       {currentTab === "activity" ? <div className={styles.tabContent}><DealProgress deal={deal} items={history?.items ?? []} loading={historyLoading && !historyError} error={historyError} hasMore={Boolean(history?.next_cursor)} nextStep={nextStep} delivery={delivery} order={currentOrder} onRetry={() => { invalidateApiRead("getActivity",dealId); setHistoryAttempt(value=>value+1); }} onLoadMore={() => void loadMoreHistory()} onEvidence={openEvidence} onOpenContext={context => context === "commercial" ? setActiveTab("commercial") : selectSection(context)} /></div>
-        : stageIndex === 0 ? <div className={styles.verificationContent}><TwinVerificationStage deal={deal} job={job} state={deliveryCase} sectionProps={sectionProps} selected={panel} onSelect={selectSection} onAskAgent={askAgent} onProceed={() => { setActiveTab("quote"); void loadDeal(); }} /></div>
+        : stageIndex === 0 ? <div className={styles.verificationContent}><TwinVerificationStage deal={deal} job={job} stacked={pinned} findingFocus={findingFocus} state={deliveryCase} sectionProps={sectionProps} selected={panel} onSelect={selectSection} onAskAgent={askAgent} onProceed={() => { setActiveTab("quote"); void loadDeal(); }} /></div>
         : !delivery ? deliveryCase.error ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} /> : <LoadingBlock lines={4} />
         : stageIndex === 1 ? <div className={stageStyles.quotationWorkspace}><TwinQuoteStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("buyer")} onAskAgent={askAgent} /></div>
         : stageIndex === 2 ? <div className={stageStyles.buyerWorkspace}><TwinBuyerStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("delivery")} onAskAgent={askAgent} /></div>
-        : <div className={stageStyles.deliveryWorkspace} data-embedded={embedded || undefined} tabIndex={embedded ? 0 : undefined}><TwinDeliveryStage deal={deal} state={deliveryCase} schedule={schedule} setSchedule={setSchedule} scheduleError={scheduleError} retrySchedule={retrySchedule} canEdit={nativeEvidence && canWrite} canManageLifecycle={nativeEvidence && Boolean(sessionState.session?.capabilities.includes("deal_write"))} initialRelease={initialRelease} onChanged={() => void loadDeal()} inDrawer={embedded} /></div>}
+        : <div className={stageStyles.deliveryWorkspace} data-embedded={embedded || undefined} tabIndex={embedded ? 0 : undefined}><TwinDeliveryStage deal={deal} state={deliveryCase} schedule={schedule} setSchedule={setSchedule} scheduleError={scheduleError} retrySchedule={retrySchedule} canEdit={nativeEvidence && canWrite} canManageLifecycle={nativeEvidence && Boolean(sessionState.session?.capabilities.includes("deal_write"))} initialRelease={initialRelease} initialChecklist={initialChecklist}
+          navigation={request?.section ? request : undefined} onChanged={() => void loadDeal()} inDrawer={embedded} /></div>}
       <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={event => void onFileSelected(event)} />
       {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={closeEvidence} onDocument={nativeEvidence && !companyEvidence ? openDocument : undefined} /> : null}
     </div>

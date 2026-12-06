@@ -1,14 +1,14 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useHomeTasks } from "@/lib/home-overview";
 import { activeAgentChat, agentChatScope } from "@/lib/agent-chat-memory";
 import type { HomeAttention, HomeDelivery } from "@/lib/home-overview-data";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { SavedChat } from "@/lib/product-api/workspace-files";
 import { ChatMascot } from "./chat-mascot";
-import { ChatTitleDialog, DealOverviewDialog } from "./chat-details-dialog";
+import { ChatTitleDialog, DealOverviewDialog, PinnedDealDetails, type DealPaneRequest } from "./chat-details-dialog";
 import { useNavigationState } from "./navigation-state";
 import { useSession } from "./app-shell";
 import { TemporaryComplianceChat } from "./temporary-compliance-chat";
@@ -58,8 +58,19 @@ export function ChatHome() {
   return <ChatWorkspace workflowRelease={workflowRelease} key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} workflowStage={chatWorkflowStage(params.get("stage"))} inspectionReport={Boolean(dealId && params.get("inspection_report") === "1")} />;
 }
 
+const splitQuery = "(min-width: 1040px)";
+function subscribeToSplit(listener: () => void) {
+  const media = window.matchMedia(splitQuery);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+}
+const getSplit = () => window.matchMedia(splitQuery).matches;
+const noSplit = () => false;
+
 function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workflowRelease }: { dealId: string | null; savedId?: string; inspectionReport: boolean; workflowStage?: ChatWorkflowStage; workflowRelease?: number }) {
   const router = useRouter();
+  const desktop = useSyncExternalStore(subscribeToSplit, getSplit, noSplit);
+  const split = Boolean(dealId && desktop);
   const { session } = useSession();
   const memoryScope = session ? agentChatScope(session) : null;
   const restart = useCallback(() => {
@@ -90,7 +101,9 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
   const [renamed, setRenamed] = useState<{ id: string; title: string } | null>(null);
   const [deliveryRelease, setDeliveryRelease] = useState<{ dealId: string; number: number }>();
-  const [overviewOpen, setOverviewOpen] = useState<{ section?: "delivery"; findingId?: string } | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState<DealPaneRequest | null>(null);
+  const requestSequence = useRef(0);
+  const [dealTools, setDealTools] = useState<HTMLDivElement | null>(null);
   const [intake, setIntake] = useState<{ file?: File }>();
 
   useEffect(() => {
@@ -143,7 +156,8 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   const visibleOtherChats = otherChats?.filter(chat => chat.title.toLocaleLowerCase().includes(otherSearch));
 
   function openDrawer() {
-    if (window.matchMedia("(min-width: 1040px)").matches) drawer.current?.show();
+    if (drawer.current?.open) { drawer.current.close(); return; }
+    if (desktop) drawer.current?.show();
     else drawer.current?.showModal();
     setDrawerOpen(true);
     if (tasks) setRefreshVersion(value => value + 1);
@@ -199,9 +213,18 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     router.push(`/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
   }
 
+  const viewDeal = useCallback((section?: DealPaneRequest["section"], findingId?: string) => {
+    setOverviewOpen({ section, findingId, sequence: ++requestSequence.current });
+  }, []);
+  const returnToChat = useCallback((number?: number) => {
+    if (dealId && typeof number === "number") setDeliveryRelease({ dealId, number });
+    requestAnimationFrame(() => composer.current?.querySelector("textarea")?.focus({ preventScroll: true }));
+  }, [dealId]);
+
   return <div className={styles.page} data-deal-chat={dealId ? "" : undefined} data-drawer-open={drawerOpen}
+    data-split={split || undefined}
     onKeyDown={event => {
-      if (event.key === "Escape" && drawerOpen && !renameTarget && !overviewOpen) {
+      if (event.key === "Escape" && drawerOpen && !renameTarget && (split || !overviewOpen)) {
         event.preventDefault();
         if (deleteTarget) {
           if (!deleting) cancelDelete();
@@ -210,13 +233,17 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     }}>
     <header className={styles.toolbar} aria-label="首页对话工具栏">
       <div ref={setNewChatControl} />
-      <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
-        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
-        <Icon name="message" size={17} />对话
-        <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
-          aria-label={`${taskCount} 项待办`}>{taskCount}</span>
-      </button>
+      <div className={styles.toolbarActions}>
+        {split && <div ref={setDealTools} inert={drawerOpen} />}
+        <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
+          aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
+          <Icon name="message" size={17} />对话
+          <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
+            aria-label={`${taskCount} 项待办`}>{taskCount}</span>
+        </button>
+      </div>
     </header>
+    <div className={styles.workspace}>
     <div className={styles.stage}>
       {intake && <TemporaryComplianceChat initialFile={intake.file} onClose={() => {
         setIntake(undefined);
@@ -227,7 +254,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
           initialWorkflowStage={workflowStage}
           initialDeliveryRelease={deliveryRelease && deliveryRelease.dealId === dealId ? deliveryRelease.number : workflowRelease}
           newChatControl={intake ? null : newChatControl}
-          renamed={renamed} onRename={setRenameTarget} onViewDeal={(section, findingId) => setOverviewOpen({ section, findingId })}
+          renamed={renamed} onRename={setRenameTarget} onViewDeal={viewDeal} pinnedDetails={split}
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
           onRestart={restart}
           onMutation={retry}
@@ -244,6 +271,12 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
           </div>} />
       </div>
     </div>
+    {split && dealId && <div className={styles.detailSlot} inert={drawerOpen}>
+      <PinnedDealDetails id={dealId} toolsTarget={dealTools} request={overviewOpen} release={deliveryRelease?.dealId === dealId ? deliveryRelease.number : workflowRelease}
+        onReturnToChat={returnToChat} />
+    </div>}
+    {split && drawerOpen && <button type="button" className={styles.detailShade} aria-label="关闭对话列表" tabIndex={-1}
+      onClick={() => drawer.current?.close()} />}
     <dialog ref={drawer} id="home-task-drawer" aria-labelledby="home-task-title" className={styles.drawer}
       onClose={() => {
         setDrawerOpen(false);
@@ -338,12 +371,14 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
         </div>
       </div>
     </dialog>
+    </div>
     {renameTarget && <ChatTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)}
       onSave={chat => {
         setRenamed(chat);
         setChats(current => current?.map(item => item.id === chat.id ? { ...item, title: chat.title } : item) ?? null);
       }} />}
-    {overviewOpen && dealId && <DealOverviewDialog id={dealId} initialDelivery={overviewOpen.section === "delivery"}
+    {!split && overviewOpen && dealId && <DealOverviewDialog key={overviewOpen.sequence} id={dealId} initialDelivery={Boolean(overviewOpen.section)}
+      initialChecklist={overviewOpen.section === "inspection"}
       initialRelease={deliveryRelease?.dealId === dealId ? deliveryRelease.number : workflowRelease}
       initialFinding={overviewOpen.findingId} onSelectRelease={number => setDeliveryRelease({ dealId, number })}
       onClose={() => setOverviewOpen(null)} />}

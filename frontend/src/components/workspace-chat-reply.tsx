@@ -97,7 +97,9 @@ export function ReplyBody({ content, details, onTask, openFinding, dealChat, dis
     {resolved.length > 0 && <section className={styles.replySection}>
       <h3>本次资料已核对</h3>
       {resolved.map((item, index) => <div key={index}>
-        <strong>{text(item.label) && item.label}</strong>
+        {text(item.label) && (openFinding?.(item.label)
+          ? <button type="button" className={styles.findingLink} onClick={openFinding(item.label)}>{item.label}</button>
+          : <strong>{item.label}</strong>)}
         {text(item.explanation) && <p>{item.explanation}</p>}
         {Array.isArray(item.sources) && item.sources.filter(record).map((source, sourceIndex) => {
           const url = sourceUrl(source.url);

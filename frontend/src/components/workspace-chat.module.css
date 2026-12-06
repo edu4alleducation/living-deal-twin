@@ -528,3 +528,23 @@ a.messageFile {
 .guidedBubble > p { margin: 0 0 .75rem; color: #c5d8ed; line-height: 1.55; }
 .guidedActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; margin-top: .8rem; }
 .workflowLinks { display: contents; }
+
+.chatMarket {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  color: #afc6de;
+  font-size: .8rem;
+  white-space: nowrap;
+}
+.scope .chatMarket,
+.scope .chatMarket > span { margin-inline-end: 0; }
+
+.deliverySummary {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: .22rem .85rem;
+  margin: .65rem 0;
+  color: #c3d7eb;
+}
+.deliverySummary dd { margin: 0; color: #eaf4ff; }

@@ -47,6 +47,7 @@ type TwinOverviewProps = {
   onSelect: (section: TwinPanel, options?: { reveal?: boolean }) => void;
   onOpenChat: () => void;
   showTooltips?: boolean;
+  stacked?: boolean;
   graphHeading?: ReactNode;
   panelRef: RefObject<HTMLElement | null>;
   panelHeadingId: string;
@@ -74,7 +75,7 @@ function pendingStatus(count: number) {
   return count ? `${count} 项待处理` : "暂无待处理";
 }
 
-export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef, panelHeadingId, children, showTooltips = true, graphHeading }: TwinOverviewProps) {
+export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef, panelHeadingId, children, showTooltips = true, graphHeading, stacked }: TwinOverviewProps) {
   const graphRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const dogRef = useRef<HTMLDivElement>(null);
@@ -93,7 +94,7 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
   const activeNode = activeTooltip ? nodes.find((node) => node.id === activeTooltip) : undefined;
   useEffect(() => {
     const inspector = panelRef.current;
-    if (!inspector) return;
+    if (!inspector || stacked) return;
 
     inspector.scrollTop = 0;
     let frame = 0;
@@ -124,7 +125,7 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
       observer?.disconnect();
       window.removeEventListener("resize", scheduleMeasure);
     };
-  }, [panelRef, selected]);
+  }, [panelRef, selected, stacked]);
 
   useEffect(() => {
     const dismissOutside = (event: PointerEvent) => {
@@ -244,7 +245,7 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
   }
 
   return (
-    <div className={styles.scene}>
+    <div className={styles.scene} data-stacked={stacked || undefined}>
       <div
         ref={graphRef}
         className={styles.graph}

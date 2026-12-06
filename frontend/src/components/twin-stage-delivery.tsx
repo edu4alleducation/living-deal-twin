@@ -62,6 +62,8 @@ export type TwinDeliveryStageProps = {
   canEdit: boolean;
   canManageLifecycle?: boolean;
   initialRelease?: number;
+  initialChecklist?: boolean;
+  navigation?: { section?: "delivery" | "inspection"; sequence: number };
   inDrawer?: boolean;
   onChanged: () => void;
 };
@@ -384,6 +386,8 @@ export function TwinDeliveryStage({
   canEdit,
   canManageLifecycle = canEdit,
   initialRelease,
+  initialChecklist,
+  navigation,
   onChanged,
   inDrawer,
 }: TwinDeliveryStageProps) {
@@ -402,8 +406,14 @@ export function TwinDeliveryStage({
   const [selectedMilestone, setSelectedMilestone] = useState<Milestone>("inspection");
   const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
-  const [preparation, setPreparation] = useState<PreparationMode | null>(null);
-  const [deliveryTab, setDeliveryTab] = useState<DeliveryTab>("overview");
+  const [preparation, setPreparation] = useState<PreparationMode | null>(initialChecklist ? "inspection" : null);
+  const [deliveryTab, setDeliveryTab] = useState<DeliveryTab>(initialChecklist ? "inspection" : "overview");
+  useEffect(() => {
+    if (!navigation?.section) return;
+    const checklist = navigation.section === "inspection";
+    setDeliveryTab(checklist ? "inspection" : "overview");
+    if (checklist) setPreparation("inspection");
+  }, [navigation]);
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
   const [actualDate, setActualDate] = useState("");
   const [actualError, setActualError] = useState("");

@@ -634,3 +634,5 @@ a.signal-card:hover {
   flex-direction: column;
   min-height: 0;
 }
+
+.signal-app[data-page="/"]:has([data-split]) > .signal-main { padding: 0; }

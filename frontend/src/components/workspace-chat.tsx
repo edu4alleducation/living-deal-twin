@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import { activeAgentChat, agentChatPositions, agentChatScope } from "@/lib/agent-chat-memory";
 import type { components } from "@/lib/generated/api";
 import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
@@ -13,6 +13,7 @@ import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { DealChatWorkflow, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { ChatDeliveryActions } from "./chat-delivery-actions";
 import { Icon } from "./ui";
+import { regionFlag, regionLabel } from "@/lib/display-format";
 import { DealChatActions } from "./deal-chat-actions";
 import { EvidenceRejection, ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { useSession } from "./app-shell";
@@ -176,7 +177,7 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onReject, 
   </>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage, pinnedDetails }: {
   dealId: string | null;
   savedId?: string;
   initialDeliveryRelease?: number;
@@ -188,7 +189,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   newChatControl?: HTMLElement | null;
   renamed?: { id: string; title: string } | null;
   onRename?: (chat: { id: string; title: string }) => void;
-  onViewDeal?: (section?: "delivery", findingId?: string) => void;
+  onViewDeal?: (section?: "delivery" | "inspection", findingId?: string) => void;
+  pinnedDetails?: boolean;
   onEndInspectionReport?: () => void;
   onMutation?: () => void;
   welcome?: ReactNode;
@@ -201,7 +203,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const memoryKey = memoryScope && href ? `${memoryScope}:${href}` : null;
   const [resume] = useState(() => memoryKey ? agentChatPositions.get(memoryKey) : undefined);
   const [observedDeal, setObservedDeal] = useState<{ id: string; revision: number }>();
-  const [title, setTitle] = useState("");
+  const [dealIdentity, setDealIdentity] = useState<{ title: string; market?: string | null }>();
   const [draft, setDraft] = useState(resume?.draft ?? "");
   const [attachments, setAttachments] = useState<{ file: File; id: string }[]>([]);
   const [task, setTask] = useState(resume?.task ?? "");
@@ -230,6 +232,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [openingAttempt, setOpeningAttempt] = useState(0);
   const speech = useRef<SpeechInput | null>(null);
   const upload = useRef<HTMLInputElement>(null);
+  const submittedUploads = useRef(new Set<number>());
   const history = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
@@ -263,6 +266,31 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     const findingId = findingTargets.get(label);
     return findingId && onViewDeal ? () => onViewDeal(undefined, findingId) : undefined;
   }
+  useEffect(() => {
+    if (!dealId || !feed || !delivery || !submittedUploads.current.size || !onViewDeal) return;
+    let findingId: string | undefined;
+    for (const reply of feed.items) {
+      const position = reply.details?.attachment_position;
+      if (reply.pending || reply.role !== "assistant" || typeof position !== "number" ||
+        !submittedUploads.current.has(position)) continue;
+      const resolved = reply.details?.resolved_upload_checks;
+      if (!Array.isArray(resolved) || !resolved.length) {
+        submittedUploads.current.delete(position);
+        continue;
+      }
+      const match = resolved.find(check => check && typeof check === "object" && "label" in check &&
+        delivery.packet?.items.some(item => item.label === check.label && item.checklist_status === "verified" && item.finding_id));
+      const resolvedId = match && delivery.packet?.items.find(item => item.label === match.label && item.checklist_status === "verified")?.finding_id;
+      if (resolvedId) {
+        submittedUploads.current.delete(position);
+        findingId = resolvedId;
+      }
+    }
+    if (findingId) {
+      invalidateApiRead("getDeal", dealId);
+      onViewDeal(undefined, findingId);
+    }
+  }, [dealId, feed, delivery, onViewDeal]);
   const selectedFinding = findingTargets.get(task);
   const followupDocument = delivery?.packet?.items.find(item => item.label === task)?.followup_document_id;
   const newsReview = selectedFinding && delivery?.waivable_risks?.[selectedFinding] ? selectedFinding : null;
@@ -527,7 +555,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         });
     }
     if (dealId) void productApi.getDeal(dealId).then(result => {
-      if (current) setTitle(result.title);
+      if (current) setDealIdentity({ title: result.title, market: result.opportunity?.market });
     }).catch(() => undefined);
     return () => {
       current = false;
@@ -624,6 +652,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             target, attachment.id, index === 0 ? text : "", attachment.file,
             "message", submittedTask || undefined, releaseNumber,
           );
+          const submitted = result.items.findLast(item => item.role === "user" && item.details?.filename === attachment.file.name);
+          if (dealId && submitted) submittedUploads.current.add(submitted.position);
           setFeed(result);
           setAttachments(current => current.filter(item => item.id !== attachment.id));
           if (index === 0) setDraft("");
@@ -804,11 +834,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     )}
     {(!empty || dealId) && <div className={styles.scope}>
       <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
-        {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : chatTitle}
+        {dealId ? <><small>商机对话</small>{dealIdentity?.title || "当前商机"}
+          {pinnedDetails && dealIdentity?.market && <span className={styles.chatMarket}>
+            <span aria-hidden="true">{regionFlag(dealIdentity.market)}</span>{regionLabel(dealIdentity.market)}
+          </span>}</> : chatTitle}
         {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
           aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="pencil" size={15} /></button> : null}
       </span>
-      {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
+      {dealId && onViewDeal && !pinnedDetails && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
     </div>}
     {home && empty && welcome}
     {order && <div className={styles.orderAcceptance}>
@@ -925,7 +958,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       {!stageReply && stageActions}
       <DealChatMascotSlot.Provider value={feed?.mascot_slot}>
         {inlineWorkflow && workflowFooter && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
-          footer={workflowFooter} initialStage={initialWorkflowStage} onOpenDelivery={() => onViewDeal?.("delivery")}
+          footer={workflowFooter} initialStage={initialWorkflowStage} pinnedDetails={pinnedDetails} releaseNumber={releaseNumber} onOpenDelivery={section => onViewDeal?.(section ?? "delivery")}
           preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply}
           onShowVerification={showVerification} />}
 

@@ -343,3 +343,76 @@
 .page[data-deal-chat] { flex: 1 1 0; min-height: 0; }
 .page[data-deal-chat] .toolbar { flex-shrink: 0; }
 .page[data-deal-chat] .chat { min-height: 0; }
+
+.workspace {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.page[data-split] {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  background: #111a27;
+  --drawer-space: 0px;
+}
+
+.page[data-split] .toolbar {
+  flex: 0 0 auto;
+  min-height: 3.65rem;
+  padding: .55rem clamp(1rem, 2vw, 1.9rem);
+}
+
+.page[data-split] .taskToggle { visibility: visible; }
+
+.page[data-split] .workspace {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 40.7fr) minmax(0, 59.3fr);
+  border-top: 1px solid #35475a;
+  border-start-start-radius: .85rem;
+  overflow: clip;
+}
+
+.page[data-split] .stage {
+  width: 100%;
+  min-width: 0;
+  padding: .95rem clamp(1rem, 1.65vw, 1.65rem) 1.25rem;
+  background: radial-gradient(ellipse at 60% 24%, #1a293b, #111925 70%);
+}
+
+.detailSlot {
+  min-width: 0;
+  min-height: 0;
+  grid-column: 2;
+  border-inline-start: 1px solid #455b72;
+  background: linear-gradient(130deg, #151f2d, #101923 70%);
+}
+
+.pinnedDetails { height: 100%; min-height: 0; padding: 1rem clamp(.85rem, 1.65vw, 1.65rem); }
+.detailShade {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 0 40.7%;
+  background: #0a111aca;
+  border: 0;
+}
+
+.page[data-split] .drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 2;
+  width: min(var(--drawer-width), 59.3%);
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+}
+
+.toolbarActions {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}

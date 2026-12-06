@@ -355,3 +355,41 @@
   .main[data-stage="3"] .expansionBody { padding:14px; }
   .main[data-stage="3"] .formGrid { grid-template-columns:1fr; }
 }
+
+.main[data-pinned] { padding: 0; }
+.main[data-pinned] > .heading { padding-block: 0 .65rem; margin-bottom: .75rem; }
+.main[data-pinned] .stageNav { width: 100%; margin-inline: 0; justify-content: flex-start; gap: clamp(.4rem, 1.1vw, 1rem); }
+.main[data-pinned] .stageNavItem { gap: clamp(.4rem, 1.1vw, 1rem); }
+.main[data-pinned] .stageStep { padding-inline: clamp(.35rem, .7vw, .75rem); white-space: nowrap; }
+.main[data-pinned] .stageStep[data-state="future"] { opacity: 1; color: #8c9db3; }
+.main[data-pinned] > .quotationWorkspace,
+.main[data-pinned] > .buyerWorkspace { min-height: 0; overflow: auto; }
+.main[data-pinned] .orbitWorkspace { display: flex; flex: 1 1 0; min-height: 0; margin: 0; }
+.main[data-pinned] .orbitWorkspace > [data-stacked] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: clamp(10rem, 26vh, 14.5rem) minmax(0, 1fr);
+  gap: .9rem;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+}
+.main[data-pinned] .orbitWorkspace > [data-stacked] > div:first-child {
+  justify-content: flex-start;
+  align-items: center;
+  transform: none;
+  gap: .2rem;
+}
+.main[data-pinned] .orbitWorkspace [data-graph-heading] { padding-left: 0; }
+.main[data-pinned] .orbitWorkspace [data-orbit-stage] {
+  width: clamp(7.5rem, 19.5vh, 11rem);
+  --moon-size: clamp(2.4rem, 5.7vh, 3.5rem);
+  --edge-gap: 1.5px;
+  margin-block: auto;
+}
+.main[data-pinned] .orbitWorkspace [data-orbit-stage] [data-node] > span > svg { width: 1rem; height: 1rem; }
+.main[data-pinned] .orbitWorkspace [data-orbit-stage] [data-node] > span { gap: 2px; }
+.main[data-pinned] .orbitWorkspace [data-orbit-stage] [data-node] > span > span { font-size: .65rem; }
+.main[data-pinned] .orbitWorkspace section { height: 100%; min-height: 0; padding: .8rem 1rem; }
+.main[data-pinned] .panelScroll { flex: 1 1 auto; }
+.panelScroll [data-revealed-finding] { background-color: #25456766; border-radius: .55rem; }

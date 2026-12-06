@@ -19,12 +19,21 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
   for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
     await page.goto(`/?deal=${dealId}`);
-    await page.getByRole("button", { name: "查看商机", exact: true }).click();
-    const preview = page.getByRole("dialog", { name: "商机详情" });
-    const title = preview.getByRole("heading", { name: deal.title, exact: true });
+    const desktop = viewport.width > 800;
+    if (!desktop) await page.getByRole("button", { name: "查看商机", exact: true }).click();
+    const preview = desktop
+      ? page.getByRole("complementary", { name: "商机详情" })
+      : page.getByRole("dialog", { name: "商机详情" });
+    const title = desktop
+      ? page.getByText(deal.title, { exact: false }).first()
+      : preview.getByRole("heading", { name: deal.title, exact: true });
     await expect(title).toBeVisible();
-    const company = preview.getByRole("button", { name: "查看交易方资料", exact: true });
-    await expect(company).toContainText("德国");
+    if (desktop) {
+      await expect(preview.getByRole("heading", { name: deal.title, exact: true })).toHaveCount(0);
+      await expect(page.getByText("🇩🇪德国", { exact: true })).toBeVisible();
+    } else {
+      await expect(preview.getByRole("button", { name: "查看交易方资料", exact: true })).toContainText("德国");
+    }
     const tabs = preview.getByRole("navigation", { name: "商机阶段" });
     const headerBox = await title.boundingBox();
     const tabsBox = await tabs.boundingBox();
@@ -64,14 +73,15 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     await content.evaluate(el => { el.scrollTop = 0; });
     await page.screenshot({ path: testInfo.outputPath(`chat-twin-${viewport.width}.png`) });
     for (const name of ["活动记录", "核验与证据"]) {
-      await preview.getByRole("button", { name, exact: true }).click();
+      const scope = desktop && name === "活动记录" ? page.getByLabel("首页对话工具栏") : preview;
+      await scope.getByRole("button", { name, exact: true }).click();
       await expect(title).toBeInViewport();
       expect(await tabs.boundingBox()).toEqual(tabsBox);
     }
     const mascot = preview.getByRole("button", { name: "问这笔商机", exact: true });
     if (viewport.width > 800) await mascot.click();
     else await mascot.press("Enter");
-    await expect(preview).toHaveCount(0);
+    await expect(preview).toHaveCount(desktop ? 1 : 0);
     await expect(page).toHaveURL(`/?deal=${dealId}`);
     await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   }
@@ -161,6 +171,7 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
 test("deal chat shows one stage action and dates the buyer acceptance", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
+  await page.setViewportSize({ width: 390, height: 844 });
   let phase: "blocked" | "ready" | "awaiting_buyer" | "ongoing" = "blocked";
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({
     json: { id: chatId, deal_id: dealId, items: [], next_cursor: null },
@@ -262,15 +273,59 @@ test("checklist entries open their matching Twin findings", async ({ page }) => 
   await page.goto(`/?deal=${dealId}`);
   await page.getByRole("button", { name: news, exact: true }).click();
   await page.getByRole("button", { name: "查看核验记录", exact: true }).click();
-  const detail = page.getByRole("dialog", { name: "商机详情" });
+  const detail = page.getByRole("complementary", { name: "商机详情" });
   await expect(detail.getByRole("button", { name: /知乎负面新闻 · 买方联系人.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
   await expect(detail.getByText(zhihuResult, { exact: true })).toBeVisible();
-  await detail.getByRole("button", { name: "关闭商机概览" }).click();
+  await expect(detail.locator("[data-revealed-finding]")).toHaveCount(1);
   await page.getByRole("button", { name: identity, exact: true }).click();
   await page.getByRole("button", { name: "查看核验记录", exact: true }).click();
   await expect(detail.getByRole("button", { name: /买方身份核实.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
+});
+
+test("a newly settled chat upload reveals its finding beneath the orbs", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const path = `/api/v1/deals/${dealId}`;
+  const deal = await (await page.request.get(path)).json() as DealDetail;
+  const finding = { ...deal.findings[0], id: "00000000-0000-4000-8000-000000000344",
+    check_key: "counterparty_identity", kind: "identity", requirement_id: null, is_current: true,
+    explanation: "登记资料已核对。" };
+  const label = "买方身份核实";
+  const filename = "Registration.pdf";
+  let settled = false;
+  await page.route(url => url.pathname === path, route => route.fulfill({ json: {
+    ...deal, findings: [{ ...finding, status: settled ? "met" : "unresolved" }],
+  } }));
+  await page.route(`**${path}/delivery`, route => route.fulfill({ json: {
+    revision: deal.revision + Number(settled), phase: "review", blockers: [], record: {},
+    packet: { items: [{ label, finding_id: finding.id, checklist_status: settled ? "verified" : "pending" }] },
+  } }));
+  const feed = { id: chatId, deal_id: dealId, next_cursor: null };
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: { ...feed, items: [] } }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
+    settled = true;
+    return route.fulfill({ status: 202, json: { ...feed, items: [
+      { role: "user", channel: "web", content: filename, position: 1, details: { filename } },
+      { role: "assistant", channel: "web", content: "已核对。", position: 2, details: {
+        attachment_position: 1, revision: deal.revision + 1, resolved_upload_checks: [{ label }],
+      } },
+    ] } });
+  });
+  await page.goto(`/?deal=${dealId}`);
+  const pane = page.getByRole("complementary", { name: "商机详情" });
+  const orbs = pane.locator("[data-orbit-stage]");
+  await expect(orbs).toBeInViewport();
+  const before = await orbs.boundingBox();
+  const composer = page.getByRole("group", { name: "消息编辑器" });
+  await composer.locator('input[type="file"]').setInputFiles({
+    name: filename, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
+  });
+  await composer.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(pane.locator("[data-revealed-finding]")).toBeInViewport();
+  await expect(pane.getByText(finding.explanation, { exact: true })).toBeVisible();
+  expect(await orbs.boundingBox()).toEqual(before);
 });
 
 test("a Zhihu decision can be approved in the chat and shows the updated checklist", async ({ page }) => {
@@ -325,6 +380,9 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "新建商机", exact: true })).toBeVisible();
+  const toolbar = page.getByLabel("首页对话工具栏");
+  await expect(toolbar.getByRole("button", { name: "活动记录" })).toHaveCount(0);
+  await expect(toolbar.getByRole("button", { name: "刷新" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "更新商机", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "对话", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
@@ -340,8 +398,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(page.getByRole("button", { name: "记录验收变更" })).toHaveCount(0);
   const composer = page.locator('textarea[aria-label="输入消息"]');
   const chatBounds = await composer.boundingBox();
-  await page.getByRole("button", { name: "查看商机", exact: true }).click();
-  const preview = page.getByRole("dialog", { name: "商机详情" });
+  const preview = page.getByRole("complementary", { name: "商机详情" });
   const evidenceButton = preview.getByRole("button", { name: "查看证据", exact: true });
   await expect(evidenceButton).toBeVisible();
   await evidenceButton.click({ force: true });
@@ -349,18 +406,26 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(preview.getByRole("button", { name: "查看证据" })).toBeVisible();
   await expect.poll(() => preview.evaluate(element => {
     const bounds = element.getBoundingClientRect();
-    return bounds.width > window.innerWidth * .8 && Math.abs(bounds.right - window.innerWidth) < 1;
+    return Math.abs(bounds.width / element.parentElement!.parentElement!.clientWidth - .593) < .01 && Math.abs(bounds.right - window.innerWidth) < 1;
   })).toBe(true);
   expect(await composer.boundingBox()).toEqual(chatBounds);
   const tabs = preview.getByRole("navigation", { name: "商机阶段" });
   await expect(tabs.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
   await preview.getByRole("button", { name: "核验与证据", exact: true }).click();
   await expect(preview.locator("#twin-inspector")).toBeVisible();
-  await preview.getByRole("button", { name: "活动记录", exact: true }).click();
+  await expect(toolbar.getByRole("button", { name: "刷新", exact: true })).toBeVisible();
+  await toolbar.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
   await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
-  await preview.getByRole("button", { name: "关闭商机概览" }).click();
+  const detailsBounds = await preview.boundingBox();
+  await page.getByRole("button", { name: "对话", exact: true }).click();
+  await expect(drawer).toBeVisible();
+  const pickerBounds = (await drawer.boundingBox())!;
+  expect(pickerBounds.x).toBeGreaterThanOrEqual(detailsBounds!.x - 1);
+  expect(await composer.boundingBox()).toEqual(chatBounds);
+  await drawer.getByRole("button", { name: "关闭待办", exact: true }).click();
+  await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();
   await expect(page.getByRole("link", { name: "返回首页" })).toHaveCount(0);
   await page.locator('header[aria-label="首页对话工具栏"]').getByRole("button", { name: "开启新对话", exact: true }).click();
   await expect(page).toHaveURL("/");
@@ -1017,7 +1082,7 @@ test("the Feishu picker opens an existing deal discussion without linking or pos
   await expect(page.getByRole("button", { name: "创建飞书讨论" })).toHaveCount(0);
 });
 
-for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspection conflict previews arrival and records ${decision} in chat`, async ({ page }) => {
+for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspection conflict previews arrival and records ${decision} in chat`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 680 });
   const initial = await (await page.request.get("/api/v1/delivery/schedule")).json() as components["schemas"]["SharedSchedule"];
   const order = initial.orders.find(item => item.assignment && !item.release_number);
@@ -1033,7 +1098,9 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
     ...current, slot: later, test_end: shift(current.test_end), lateness_seconds: 3600,
     freight: { ...current.freight, departure: shift(current.freight.departure), arrival: shift(current.freight.arrival) },
   };
-  const record = () => !reported || resolved ? { ...order.record, disruption: null } : { ...order.record, disruption: {
+  const checklist = { reviewed: false, items: [{ instruction: "核对设备型号及交付数量", observation: "", result: "pending" }] };
+  const baseline = { ...order.record, last_assignment: current, inspection_checklist: checklist };
+  const record = () => !reported || resolved ? { ...baseline, disruption: null } : { ...baseline, disruption: {
     slot: current.slot,
     reported: { at: current.slot.start, actor: dealId, text: "买方验收员无法按原定时间到场。" },
     research_status: "ready",
@@ -1060,6 +1127,10 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
     headers: { "x-data-source": "backend" },
     json: { record: record(), revision: revision(), phase: "ongoing", blockers: [] },
   }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery/preparation`, route => route.fulfill({ json: {
+    revision: revision(), inspection: checklist, dispatch: {}, issues: [], locked_freight: false,
+    locked_prices: false, quotation_reference: "", procedures: {},
+  } }));
   await page.route(`**/api/v1/deals/${dealId}/delivery/recovery`, route => {
     expect(route.request().postDataJSON()).toMatchObject({
       decision, current_start: current.slot.start, base_revision: revision(),
@@ -1081,8 +1152,13 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
   });
 
   await page.goto(`/?deal=${dealId}&stage=delivery`);
-  await page.getByRole("button", { name: /^(打开交付|查看交付安排)$/ }).click();
-  const drawer = page.getByRole("dialog", { name: "商机详情" });
+  const drawer = page.getByRole("complementary", { name: "商机详情" });
+  await page.getByRole("button", { name: "查看验收清单", exact: true }).click();
+  await expect(drawer.getByRole("tab", { name: "验收清单", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(drawer.getByText(checklist.items[0].instruction, { exact: true })).toBeVisible();
+  await expect(page.getByText("验收清单 · 0/1 项已记录", { exact: true })).toBeVisible();
+  if (decision === "keep_schedule") await page.screenshot({ path: testInfo.outputPath("chat-delivery-checklist.png") });
+  await page.getByRole("button", { name: /^查看交付(进度|安排)$/ }).click();
   await expect(drawer.getByRole("button", { name: "让知球协助" })).toHaveCount(0);
   const timeline = drawer.getByRole("region", { name: "交付进度", exact: true });
   await expect(timeline.getByRole("button", { name: "记录验收结果" })).toBeVisible();
@@ -1090,7 +1166,7 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
   await timeline.getByRole("button", { name: "买方验收员无法按原定时间到场" }).click();
   await expect(timeline.getByRole("heading", { name: "验收安排" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "处理变更", exact: true })).toHaveCount(0);
-  const header = drawer.getByRole("heading", { name: order.title, exact: true });
+  const header = drawer.getByRole("navigation", { name: "商机阶段" });
   const headerPosition = await header.boundingBox();
   const calendarDays = timeline.locator('[aria-label="验收时段"] section');
   await expect(calendarDays).toHaveCount(7);
@@ -1099,6 +1175,8 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
   expect(secondDay!.x).toBeGreaterThan(firstDay!.x);
   await timeline.getByRole("heading", { name: "验收安排" }).hover();
   await page.mouse.wheel(0, 1200);
+  await expect(calendarDays.first()).toBeInViewport();
+  await calendarDays.last().scrollIntoViewIfNeeded();
   await expect(calendarDays.last()).toBeInViewport();
   expect(await header.boundingBox()).toEqual(headerPosition);
   await expect(calendarDays.first()).toHaveAttribute("aria-label", /周一/);
@@ -1141,6 +1219,5 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
     await expect(inspection).not.toHaveAttribute("aria-label", originalTime!);
   }
   await expect(timeline.getByRole("button", { name: "记录验收结果" })).toBeVisible();
-  await drawer.getByRole("button", { name: "关闭商机概览" }).click();
   await expect(page.getByText(resultText, { exact: true })).toBeVisible();
 });

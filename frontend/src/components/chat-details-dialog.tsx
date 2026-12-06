@@ -53,8 +53,22 @@ export function ChatTitleDialog({ target, onClose, onSave }: {
   </dialog>;
 }
 
-export function DealOverviewDialog({ id, initialDelivery = false, initialFinding, initialRelease, onClose, onSelectRelease }: {
-  id: string; initialDelivery?: boolean; initialFinding?: string; initialRelease?: number;
+export type DealPaneRequest = {
+  section?: "delivery" | "inspection";
+  findingId?: string;
+  sequence: number;
+};
+
+export function PinnedDealDetails({ id, request, release, toolsTarget, onReturnToChat }: {
+  id: string; request: DealPaneRequest | null; release?: number; toolsTarget: HTMLElement | null; onReturnToChat: (release?: number) => void;
+}) {
+  return <aside className={styles.pinnedDetails} id="chat-deal-details" aria-label="商机详情">
+    <DealDetail key={id} dealId={id} embedded pinned toolsTarget={toolsTarget} request={request} initialRelease={release} onReturnToChat={onReturnToChat} />
+  </aside>;
+}
+
+export function DealOverviewDialog({ id, initialDelivery = false, initialChecklist = false, initialFinding, initialRelease, onClose, onSelectRelease }: {
+  id: string; initialDelivery?: boolean; initialChecklist?: boolean; initialFinding?: string; initialRelease?: number;
   onClose: () => void; onSelectRelease?: (release: number) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -68,7 +82,7 @@ export function DealOverviewDialog({ id, initialDelivery = false, initialFinding
     <div className={styles.dealOverviewFrame}>
       <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
         onClick={returnToChat}><Icon name="close" size={19} /></button>
-      <DealDetail key={id} dealId={id} embedded initialDelivery={initialDelivery} initialFinding={initialFinding} initialRelease={initialRelease}
+      <DealDetail key={id} dealId={id} embedded initialDelivery={initialDelivery} initialChecklist={initialChecklist} initialFinding={initialFinding} initialRelease={initialRelease}
         onReturnToChat={release => {
           if (typeof release === "number") onSelectRelease?.(release);
           returnToChat();
