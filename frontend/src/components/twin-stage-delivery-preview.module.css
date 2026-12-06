@@ -1473,6 +1473,10 @@
   gap: 8px;
 }
 
+.inspectionTimes > * + .inspectionBlocked {
+  margin-block-start: 10px;
+}
+
 .inspectionSingle {
   display: flex;
   align-items: baseline;
