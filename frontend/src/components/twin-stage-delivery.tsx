@@ -8,7 +8,7 @@ import { Button, Icon } from "./ui";
 import { InspectionScheduleDrawer } from "./inspection-schedule-drawer";
 import { ScheduleImpact, useDeliveryPlanSave } from "./delivery-plan-save";
 import { SharedBenchCalendar, useDeliveryCase } from "./delivery-workspace";
-import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
+import { issuedShipmentMatches, TwinDeliveryPreparation } from "./twin-delivery-preparation";
 import { DeliveryActionSources, type DeliveryResearchTopic } from "./delivery-action-sources";
 import { DeliveryReceiptPicker } from "./twin-stage-delivery-receipt-picker";
 import handoverStyles from "./twin-stage-handover.module.css";
@@ -435,6 +435,10 @@ export function TwinDeliveryStage({
   const handledInspection = useRef<number | undefined>(undefined);
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
   const [actualDate, setActualDate] = useState("");
+  const [unsavedChecks, setUnsavedChecks] = useState({ inspection: false, dispatch: false });
+  const updateUnsavedChecks = useCallback((mode: PreparationMode, dirty: boolean) => {
+    setUnsavedChecks(current => current[mode] === dirty ? current : { ...current, [mode]: dirty });
+  }, []);
   const [actualError, setActualError] = useState("");
   const [actualFieldErrors, setActualFieldErrors] = useState<ActualFieldErrors>({});
   const [inspectionOutcome, setInspectionOutcome] = useState<"passed" | "failed">("passed");
@@ -522,8 +526,17 @@ export function TwinDeliveryStage({
     setMilestoneOverride({ context: milestoneContext, stage });
   }, [milestoneContext]);
   const lastIssue = currentPlan?.dispatch_issues?.at(-1);
-  const dispatchBlocked = Boolean(currentPlan?.dispatch_documents_required &&
-    (!lastIssue || lastIssue.provisional || JSON.stringify(lastIssue.shipment) !== JSON.stringify(currentPlan.dispatch_draft)));
+  const inspectionChecklist = currentPlan?.inspection_checklist;
+  const inspectionItems = inspectionChecklist?.items ?? [];
+  const inspectionBlocked = Boolean(unsavedChecks.inspection ||
+    (currentPlan?.dispatch_documents_required || inspectionChecklist?.reviewed) &&
+    (!inspectionChecklist?.reviewed || !inspectionItems.length ||
+      inspectionItems.some(item => item.result !== "passed" && item.result !== "not_applicable")));
+  const currentDocuments = issuedShipmentMatches(lastIssue, currentPlan?.dispatch_draft);
+  const shipmentPackages = currentPlan?.dispatch_draft?.packages ?? [];
+  const packingVerified = shipmentPackages.length > 0 && shipmentPackages.every(item => item.checked);
+  const dispatchBlocked = Boolean(unsavedChecks.dispatch ||
+    currentPlan?.dispatch_documents_required && (!currentDocuments || !packingVerified));
   const allReleasesSuccessful = useMemo(() => {
     if (!data) return false;
     const plans = data.record.releases?.length ? data.record.releases : [data.record];
@@ -769,7 +782,7 @@ export function TwinDeliveryStage({
     setActualFieldErrors({});
     setActualDate(localInput(proposal?.actual_at ?? (actual && isSuccessful(milestone, actual) ? actual.actual_at : new Date().toISOString())));
     if (milestone === "inspection") {
-      setInspectionOutcome(proposal?.outcome === "failed" ? "failed" : "passed");
+      setInspectionOutcome(inspectionBlocked || proposal?.outcome === "failed" ? "failed" : "passed");
       setInspectionReason("");
     } else if (milestone === "dispatch") {
       setDispatchOutcome(dispatchBlocked || proposal?.outcome === "failed" ? "failed" : "dispatched");
@@ -964,7 +977,9 @@ export function TwinDeliveryStage({
     const plannedTime = selectedMilestone === "inspection" && planned
       ? displayInspectionWindow(planned.inspectionStart, planned.inspectionEnd)
       : displayTime(selectedMilestone === "dispatch" ? planned?.departure : planned?.arrival);
-    const blocked = selectedMilestone === "dispatch" ? !isSuccessful("inspection", actualInspection) : selectedMilestone === "arrival" ? !isSuccessful("dispatch", actualDispatch) : false;
+    const blocked = selectedMilestone === "inspection" ? inspectionBlocked
+      : selectedMilestone === "dispatch" ? !isSuccessful("inspection", actualInspection) || dispatchBlocked
+      : !isSuccessful("dispatch", actualDispatch);
     return <section className={styles.detailCard} id={`${formId}-milestone-detail`} aria-labelledby={`${formId}-milestone-heading`}>
       <div className={styles.detailCopy}>
         <div className={styles.detailTitleRow}>
@@ -979,7 +994,10 @@ export function TwinDeliveryStage({
           {proposal.document_id && <a className={styles.contextLink} href={`/api/v1/deals/${deal.id}/documents/${proposal.document_id}/file`} target="_blank" rel="noreferrer">查看依据</a>}
           <button type="button" className={styles.contextLink} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone,proposal)}>核对并记录</button>
         </p>)}
-        {blocked ? <p className={styles.blockedNote}>{selectedMilestone === "dispatch" ? "验收通过后才能确认发运。" : "确认发运后才能确认到货。"}</p> : null}
+        {blocked ? <p className={styles.blockedNote}>{selectedMilestone === "inspection" ? "请完成并保存验收清单。"
+          : selectedMilestone === "arrival" ? "确认发运后才能确认到货。"
+          : !isSuccessful("inspection", actualInspection) ? "验收通过后才能确认发运。"
+          : "请生成发运单据并核对全部包装。"}</p> : null}
       </div>
       <div className={styles.detailActions}>
         {!inDrawer && data?.record.order && selectedMilestone !== "arrival" && <Button type="button" className={styles.secondaryButton}
@@ -1080,7 +1098,7 @@ export function TwinDeliveryStage({
           <div>{completed ? <><strong>交付已完成</strong><small>实际到货 {displayTime(actualArrival?.actual_at ?? actualArrival?.actual_date)}</small></> : null}{archiveError ? <small role="alert">{archiveError}</small> : null}</div>
           <div className={styles.completionActions}>
             {completed && canManageLifecycle ? <Button type="button" className={styles.archiveButton} disabled={archiveBusy} onClick={() => void toggleArchive()}>{archived ? "恢复商机" : "归档商机"}</Button> : null}
-            {completionButton}
+            {(!completed || !inDrawer) && completionButton}
           </div>
         </footer>}
         {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
@@ -1130,7 +1148,7 @@ export function TwinDeliveryStage({
           <DeliveryDateTime required aria-label="实际时间" aria-invalid={Boolean(actualFieldErrors.date || actualError) || undefined} aria-describedby={actualFieldErrors.date || actualError ? `${actualFieldId}-date-error` : undefined} value={actualDate} onChange={event => { setActualDate(event.target.value); setActualError(""); setActualFieldErrors(current => ({ ...current, date: undefined })); }} />
         </InputField>
         {actualModal === "inspection" ? <>
-          <InputField label="验收结果" required error={actualFieldErrors.outcome} errorId={`${actualFieldId}-outcome-error`}><select required aria-label="验收结果" value={inspectionOutcome} onChange={event => { setInspectionOutcome(event.target.value as "passed" | "failed"); setActualFieldErrors(current => ({ ...current, outcome: undefined })); }}><option value="passed">通过</option><option value="failed">未通过</option></select></InputField>
+          <InputField label="验收结果" required error={actualFieldErrors.outcome} errorId={`${actualFieldId}-outcome-error`}><select required aria-label="验收结果" value={inspectionOutcome} onChange={event => { setInspectionOutcome(event.target.value as "passed" | "failed"); setActualFieldErrors(current => ({ ...current, outcome: undefined })); }}><option value="passed" disabled={inspectionBlocked}>通过</option><option value="failed">未通过</option></select></InputField>
           {inspectionOutcome === "failed" ? <InputField label="未通过原因"><textarea rows={3} value={inspectionReason} onChange={event => setInspectionReason(event.target.value)} placeholder="记录发现的问题，便于后续复验" /></InputField> : null}
         </> : null}
         {actualModal === "dispatch" ? <>
@@ -1164,12 +1182,16 @@ export function TwinDeliveryStage({
             <InputField label="备注"><textarea rows={2} value={arrivalReason} onChange={event => setArrivalReason(event.target.value)} placeholder="可留空" /></InputField>
           </> : null}
         </> : null}
-        <div className={styles.modalActions}><Button type="submit" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy || (actualModal === "dispatch" ? !isSuccessful("inspection", actualInspection) : actualModal === "arrival" ? !isSuccessful("dispatch", actualDispatch) : false)}>保存{milestoneTitle(actualModal)}结果</Button><Button type="button" className={styles.secondaryButton} onClick={closeActual}>取消</Button></div>
+        <div className={styles.modalActions}><Button type="submit" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy || (actualModal === "inspection" ? inspectionOutcome === "passed" && inspectionBlocked
+          : actualModal === "dispatch" ? !isSuccessful("inspection", actualInspection) || (dispatchOutcome === "dispatched" && dispatchBlocked)
+          : !isSuccessful("dispatch", actualDispatch))}>{actualModal === "inspection" && inspectionOutcome === "passed" && (currentPlan?.dispatch_documents_required || inspectionChecklist?.reviewed) ? "确认验收并交接" : `保存${milestoneTitle(actualModal)}结果`}</Button><Button type="button" className={styles.secondaryButton} onClick={closeActual}>取消</Button></div>
       </form>;
   function preparationForm(mode: PreparationMode) {
     return <TwinDeliveryPreparation key={releaseKey} dealId={deal.id} releaseNumber={activeRelease} mode={mode}
-      editable={editable && !completed && (mode !== "dispatch" || !isSuccessful("dispatch", actualDispatch))}
-      deliveryRevision={data?.revision} useChat={Boolean(inDrawer)} onSave={updated => {
+      editable={editable && !completed && (mode === "inspection"
+        ? !showPlanning && !isSuccessful("inspection", actualInspection)
+        : !isSuccessful("dispatch", actualDispatch))}
+      deliveryRevision={data?.revision} useChat={Boolean(inDrawer)} onChecksChanged={updateUnsavedChecks} onSave={updated => {
         state.setData(updated);
         onChanged();
       }} />;
@@ -1258,7 +1280,8 @@ export function TwinDeliveryStage({
         <strong>{recoveryOpen || choosingOptions ? "验收待调整" : nextMilestone ? `当前步骤 · ${milestoneTitle(nextMilestone)}` : "本批进度已记录"}</strong>
         {recoveryOpen ? <span>{issueLabel}</span>
           : choosingOptions ? <span>需要改期现场验收</span>
-          : nextMilestone === "dispatch" && dispatchBlocked ? <span>先核对包装并生成发运单据。</span>
+          : nextMilestone === "inspection" && inspectionBlocked && inspectionChecklist?.reviewed ? <span>逐项核对后可记录验收。</span>
+          : nextMilestone === "dispatch" && dispatchBlocked ? <span>{currentDocuments ? "按装箱单核对全部包装。" : "先生成商业发票和装箱单。"}</span>
           : failed && nextMilestone ? <span>{milestoneOutcomeLabel(nextMilestone, failed.outcome)}</span> : null}
       </div>
       {!editingMilestone && actionPanel !== "eta" && <div className={styles.currentStepActions}>
@@ -1269,6 +1292,7 @@ export function TwinDeliveryStage({
           aria-expanded={choosingOptions} aria-controls={choosingOptions ? `${formId}-delivery-options` : undefined}
           disabled={!choosingOptions && !schedule}
           onClick={() => startAction(choosingOptions ? null : "options")}>{choosingOptions ? "收起方案" : "查看并选择方案"}</Button>
+          : nextMilestone === "inspection" && inspectionBlocked ? null
           : nextMilestone ? <Button type="button" disabled={!editable || planningBusy || (nextMilestone === "dispatch" && dispatchBlocked)} onClick={() => {
             setShowChanges(false);
             setSelectedMilestone(nextMilestone);

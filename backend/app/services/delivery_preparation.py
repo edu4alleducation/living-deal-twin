@@ -91,6 +91,8 @@ def suggest_inspection(db: Session, deal: Deal, plan: delivery.DeliveryPlan) -> 
                 instruction=f"按 {filename} 核对验收步骤、见证点及放行条件。"[:500],
                 procedure_document_id=document_id,
             ))
+    if not items:
+        items.append(InspectionItem(instruction="核对本批货物的型号、数量及外观。"))
     return InspectionChecklist(items=items[:60])
 
 
@@ -174,7 +176,8 @@ def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPrepara
     planned_departure = plan.last_assignment.freight.departure if plan.last_assignment else None
     return DeliveryPreparation(
         revision=deal.revision,
-        inspection=plan.inspection_checklist or suggest_inspection(db, deal, plan),
+        inspection=(plan.inspection_checklist if plan.inspection_checklist and plan.inspection_checklist.items
+                    else suggest_inspection(db, deal, plan)),
         dispatch=_with_current_defaults(db, deal, record, plan),
         quotation_reference=offer.reference if offer else (
             plan.dispatch_issues[-1].quotation_reference if plan.dispatch_issues else ""),
@@ -227,6 +230,9 @@ def read_packing_rows(rows: list[str], shipment: DispatchDraft) -> list[Shipment
 
 def save_inspection(db: Session, deal: Deal, actor: Identity, record: delivery.DeliveryRecord,
                     plan: delivery.DeliveryPlan, checklist: InspectionChecklist) -> None:
+    inspection = plan.actual.get("inspection")
+    if inspection and inspection.outcome == "passed":
+        raise APIError(409, "inspection_already_passed", "验收已交接，可查看已保存的清单。")
     allowed = {item.requirement_id for item in suggest_inspection(db, deal, plan).items}
     allowed.update(item.requirement_id for item in (plan.inspection_checklist or InspectionChecklist()).items)
     procedures = _procedure_options(db, deal)
@@ -238,10 +244,24 @@ def save_inspection(db: Session, deal: Deal, actor: Identity, record: delivery.D
         raise APIError(422, "inspection_checklist_empty", "请先添加验收项目。")
     if any(item.result == "failed" and not item.observation for item in checklist.items):
         raise APIError(422, "inspection_observation_required", "请填写未通过项目的观察记录。")
+    approved_now = checklist.reviewed and not (plan.inspection_checklist and plan.inspection_checklist.reviewed)
     plan.inspection_checklist = checklist
+    ready = inspection_checklist_ready(plan)
+    summary = "已确认验收清单" if approved_now else "已保存验收核对"
+    follow_up = "请逐项核对验收清单。" if approved_now else (
+        "验收项目已核对，可以在右侧记录验收结果。" if ready else "请继续核对剩余验收项目。"
+    )
     delivery.save(db, deal, record, delivery.Receipt(
-        actor=actor.user_id, at=utc_now(), text="已保存验收清单"), "delivery.inspection_checklist_saved",
-        chat_details={"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else None)
+        actor=actor.user_id, at=utc_now(), text=summary), "delivery.inspection_checklist_saved",
+        chat_details={"summary": summary, "follow_up": follow_up,
+                      **({"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else {})})
+
+
+def inspection_checklist_ready(plan: delivery.DeliveryPlan) -> bool:
+    checklist = plan.inspection_checklist
+    return bool(checklist and checklist.reviewed and checklist.items and all(
+        item.result in {"passed", "not_applicable"} for item in checklist.items
+    ))
 
 
 DISPATCH_FIELDS = {
@@ -255,9 +275,25 @@ def missing_dispatch_fields(draft: DispatchDraft) -> list[str]:
     return [field for field in DISPATCH_FIELDS if not getattr(draft, field)]
 
 
-def dispatch_documents_ready(plan: delivery.DeliveryPlan) -> bool:
+def _document_contents(draft: DispatchDraft) -> DispatchDraft:
+    return draft.model_copy(update={
+        "packages": [package.model_copy(update={"checked": False}) for package in draft.packages],
+    })
+
+
+def _matches_issued_documents(plan: delivery.DeliveryPlan, draft: DispatchDraft) -> bool:
     issues = plan.dispatch_issues
-    return bool(issues and not issues[-1].provisional and issues[-1].shipment == plan.dispatch_draft)
+    return bool(issues and not issues[-1].provisional
+                and _document_contents(issues[-1].shipment) == _document_contents(draft))
+
+
+def dispatch_documents_ready(plan: delivery.DeliveryPlan) -> bool:
+    return bool(plan.dispatch_draft and _matches_issued_documents(plan, plan.dispatch_draft))
+
+
+def packing_verified(plan: delivery.DeliveryPlan) -> bool:
+    draft = plan.dispatch_draft
+    return bool(draft and draft.packages and all(package.checked for package in draft.packages))
 
 
 def _validate_issue(draft: DispatchDraft) -> None:
@@ -322,15 +358,22 @@ def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.Del
             **({"freight_charge": effective.freight_charge} if offer.terms.freight else {}),
             "lines": [line.model_copy(update={"unit_price": prices.get(line.sku.upper())}) for line in draft.lines],
         })
+    prior = plan.dispatch_draft
+    documents_match = _matches_issued_documents(plan, draft)
+    if not documents_match:
+        draft = _document_contents(draft)
     now = utc_now()
     plan.dispatch_draft = draft
     summary = "已保存发运资料"
+    follow_up = "核对发运资料后，可以生成商业发票和装箱单。"
+    if documents_match:
+        follow_up = "装箱已核对，可以在提货后记录发运。" if packing_verified(plan) else "请继续核对剩余包装。"
+        if prior is not None and prior != draft and _document_contents(prior) == _document_contents(draft):
+            summary = "已保存装箱核对"
     if issue:
         inspection = plan.actual.get("inspection")
         if plan.dispatch_documents_required and (not inspection or inspection.outcome != "passed"):
             raise APIError(409, "dispatch_before_inspection", "请先记录验收通过，再生成发运单据。")
-        if plan.dispatch_documents_required and draft.packages and not all(package.checked for package in draft.packages):
-            raise APIError(422, "dispatch_packages_unchecked", "请核对每件包装后再生成单据。")
         if len(plan.dispatch_issues) >= 30:
             raise APIError(409, "dispatch_issue_limit", "本批发运单据已达版本上限。")
         seller, buyer, _ = _parties(db, deal)
@@ -341,7 +384,10 @@ def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.Del
         )
         plan.dispatch_issues.append(packet)
         summary = f"已生成商业发票及装箱单 · {packet.reference}"
+        follow_up = ("装箱已核对，可以在提货后记录发运。" if packing_verified(plan)
+                     else "请按装箱单逐件核对右侧包装。")
     delivery.save(db, deal, record, delivery.Receipt(actor=actor.user_id, at=now, text=summary),
                   "delivery.dispatch_documents_issued" if issue else
                   "delivery.dispatch_preparation_saved" if announce else "delivery.dispatch_packing_imported",
-                  chat_details={"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else None)
+                  chat_details={"summary": summary, "follow_up": follow_up,
+                                **({"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else {})})

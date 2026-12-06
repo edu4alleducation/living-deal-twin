@@ -275,12 +275,18 @@ def quick_question_reply(db, actor, provider, deal, text: str, release: int | No
         if actual.get("dispatch") and actual["dispatch"].outcome == "dispatched":
             return AssistantReply("本批已发运。确认签收后，记录实际到货结果。", {"quick_section": "delivery"})
         if actual.get("inspection") and actual["inspection"].outcome == "passed":
-            return AssistantReply("验收已通过。请核对发运单据，发运后登记实际发运结果。", {"quick_section": "delivery"})
+            from app.services.delivery_chat import dispatch_guidance
+
+            return AssistantReply(dispatch_guidance(plan), {"quick_section": "delivery"})
         assignment = plan.last_assignment
         if plan.disruption and (not assignment or assignment.mode in {"remote_pending", "remote_declined"}):
             return AssistantReply("请先确认新的验收安排。", {"quick_section": "delivery"})
         if assignment:
-            return AssistantReply("按排程进行验收，完成后记录验收结果。", {"quick_section": "inspection"})
+            from app.services.delivery_chat import preparation_reply
+
+            return preparation_reply(db, deal, "查看验收清单", release) or AssistantReply(
+                "请在右侧核对验收清单。", {"quick_section": "inspection"}
+            )
         return AssistantReply("请先核对并确认交付安排。", {"quick_section": "delivery"})
 
     fact = {

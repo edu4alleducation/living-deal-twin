@@ -1434,3 +1434,108 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
   await expect(timeline.getByRole("button", { name: "记录验收结果" })).toBeVisible();
   await expect(page.getByText(resultText, { exact: true })).toBeVisible();
 });
+
+test("Tab 4 approves inspection, generates both PDFs, and gates dispatch on every package", async ({ page }) => {
+  const initial = await (await page.request.get("/api/v1/delivery/schedule")).json() as components["schemas"]["SharedSchedule"];
+  const order = initial.orders.find(item => item.assignment && item.record.order && item.record.inputs && !item.release_number);
+  if (!order) throw new Error("The delivery fixture needs a scheduled order.");
+  const dealId = order.deal_id;
+  const chatId = "00000000-0000-4000-8000-000000000444";
+  const root = `**/api/v1/deals/${dealId}/delivery`;
+  let revision = order.revision;
+  let phase = "ongoing";
+  const record: components["schemas"]["DeliveryRecord"] = {
+    ...order.record, actual: {}, actual_history: {}, actual_proposals: {}, disruption: null,
+    dispatch_documents_required: true, inspection_checklist: null, dispatch_draft: null, dispatch_issues: [],
+  };
+  const suggested: components["schemas"]["InspectionChecklist"] = {
+    reviewed: false, items: [{ instruction: "核对铭牌及数量", result: "pending", observation: "" }, { instruction: "核对实测流量", result: "pending", observation: "" }],
+  };
+  const shipment = {
+    seller_address: "Ningbo, China", buyer_address: "Meschede, Germany", delivery_term: "DAP",
+    delivery_place: "Meschede", dispatch_date: "2026-12-06", currency: "EUR",
+    lines: [{ sku: "HL-F160", description: "Fire pump", quantity: 2, unit_price: "8200" }],
+    packages: ["箱 A", "箱 B"].map(mark => ({
+      mark, kind: "Crate", length_cm: "100", width_cm: "80", height_cm: "70", net_kg: "90",
+      gross_kg: "100", checked: false, items: [{ sku: "HL-F160", quantity: 1 }],
+    })),
+  };
+  const result = () => ({ revision, phase, record, blockers: [] });
+  const feed = { id: chatId, deal_id: dealId, next_cursor: null, items: [] };
+  await page.route("**/api/v1/**", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+  });
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}`, route => route.fulfill({ json: feed }));
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: {
+    ...initial, orders: [{ ...order, record, revision }],
+  } }));
+  await page.route(root, route => route.fulfill({ json: result() }));
+  await page.route(root + "/preparation", route => route.fulfill({ json: {
+    revision, inspection: record.inspection_checklist ?? suggested, dispatch: record.dispatch_draft ?? shipment,
+    issues: record.dispatch_issues, procedures: {},
+  } }));
+  await page.route(root + "/preparation/inspection", route => {
+    record.inspection_checklist = route.request().postDataJSON().checklist;
+    revision++;
+    return route.fulfill({ json: result() });
+  });
+  await page.route(root + "/preparation/dispatch", route => {
+    const body = route.request().postDataJSON();
+    record.dispatch_draft = body.shipment;
+    if (body.issue) {
+      expect(body.shipment.packages.every((item: { checked: boolean }) => !item.checked)).toBe(true);
+      record.dispatch_issues = [{ number: 1, reference: "SHIP-PCE-01", issued_on: "2026-12-06", shipment: body.shipment,
+        seller: "Hualan", buyer: "PCE", provisional: false, quotation_reference: "Q-PCE" }];
+    }
+    revision++;
+    return route.fulfill({ json: result() });
+  });
+  await page.route(root + "/actual", route => {
+    const body: components["schemas"]["ActualDeliveryUpdate"] = route.request().postDataJSON();
+    if (body.stage === "dispatch") expect(record.dispatch_draft?.packages?.every(item => item.checked)).toBe(true);
+    record.actual = { ...record.actual, [body.stage]: { outcome: body.outcome, actual_at: body.actual_at, receipt_confirmed: Boolean(body.receipt_confirmed),
+      receipt: { actor: dealId, at: body.actual_at } } };
+    revision++;
+    return route.fulfill({ json: result() });
+  });
+  await page.route(root + "/complete", route => {
+    phase = "completed";
+    revision++;
+    return route.fulfill({ json: result() });
+  });
+
+  await page.goto(`/?deal=${dealId}&stage=delivery`);
+  const work = page.getByRole("region", { name: "交付工作区" });
+  const checklist = work.getByRole("region", { name: "验收清单", exact: true });
+  await expect(work.getByRole("group", { name: "交付里程碑" })).toBeVisible();
+  await expect(checklist.getByRole("checkbox")).toHaveCount(0);
+  await checklist.getByRole("button", { name: "确认验收清单" }).click();
+  await checklist.getByRole("checkbox", { name: "核对铭牌及数量" }).check();
+  await checklist.getByRole("button", { name: "保存验收核对" }).click();
+  await expect(work.getByRole("button", { name: "记录验收结果" })).toHaveCount(0);
+  await checklist.getByRole("checkbox", { name: "核对实测流量" }).check();
+  await checklist.getByRole("button", { name: "保存验收核对" }).click();
+  await work.getByRole("button", { name: "记录验收结果" }).click();
+  await work.getByRole("button", { name: "确认验收并交接" }).click();
+  const dispatch = work.getByRole("button", { name: "记录发运", exact: true });
+  await expect(dispatch).toBeDisabled();
+  await work.getByRole("button", { name: "生成商业发票及装箱单" }).click();
+  await expect(work.getByRole("link", { name: "商业发票 PDF" })).toBeVisible();
+  await expect(work.getByRole("link", { name: "装箱单 PDF" })).toBeVisible();
+  const packing = work.getByRole("region", { name: "装箱核对" });
+  await packing.getByRole("checkbox", { name: /箱 A/ }).check();
+  await work.getByRole("button", { name: "保存装箱核对" }).click();
+  await expect(dispatch).toBeDisabled();
+  await packing.getByRole("checkbox", { name: /箱 B/ }).check();
+  await work.getByRole("button", { name: "保存装箱核对" }).click();
+  await expect(dispatch).toBeEnabled();
+  await dispatch.click();
+  await work.getByRole("button", { name: "保存发运结果" }).click();
+  await work.getByRole("button", { name: "确认到货" }).click();
+  await work.getByRole("checkbox", { name: /已确认买方完整收货/ }).check();
+  await work.getByRole("button", { name: "保存到货结果" }).click();
+  await work.getByRole("button", { name: "完成交付" }).click();
+  await expect(work.getByText("交付已完成", { exact: true })).toBeVisible();
+});

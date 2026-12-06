@@ -1207,6 +1207,9 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                            if missing else "已登记买方接受。已填入排程条件，请核对右侧建议时间并确认。")
             if kind == "delivery.actual_recorded" and chat_details:
                 message = f"{chat_details['actual_summary']}。{chat_details.get('follow_up', '')}"
+            if kind in {"delivery.inspection_checklist_saved", "delivery.dispatch_preparation_saved",
+                        "delivery.dispatch_documents_issued"} and chat_details and chat_details.get("summary"):
+                message = f"{chat_details['summary']}。{chat_details.get('follow_up', '')}"
             stage = (
                 "quote" if kind in {"delivery.quotation_checks_verified", "delivery.sales_quote_drafted"} else
                 "buyer" if kind in {"delivery.quote_approved", "delivery.sales_quote_issued"} else "delivery"
@@ -1236,6 +1239,8 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 "delivery.buyer_confirmed": "我已确认买方接受。",
                 "delivery.inputs_updated": "我已提交交付安排。",
                 "delivery.actual_recorded": (chat_details or {}).get("actual_summary"),
+                "delivery.inspection_checklist_saved": (chat_details or {}).get("summary"),
+                "delivery.dispatch_documents_issued": "我已生成商业发票及装箱单。",
                 "delivery.completed": "我已确认完成交付。",
             }.get(kind)
             if user_action:

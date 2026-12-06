@@ -168,15 +168,24 @@ def _validate_milestone(record, plan, stage: str, outcome: str, at: datetime, re
         if later_times and at > min(later_times):
             _invalid_time("实际里程碑须按验收、发运、到货顺序记录。")
 
+    if stage == "inspection" and outcome == "passed" and (
+        plan.dispatch_documents_required or (plan.inspection_checklist and plan.inspection_checklist.reviewed)
+    ):
+        from app.services.delivery_preparation import inspection_checklist_ready
+
+        if not inspection_checklist_ready(plan):
+            raise APIError(409, "inspection_checklist_incomplete", "请先确认验收清单，并完成所有必需的检查。")
     if stage == "dispatch":
         inspection = _latest(plan, "inspection")
         if inspection is None or inspection.outcome != "passed":
             raise APIError(409, "dispatch_before_inspection", "请先记录通过的验收，再确认发运。")
         if outcome == "dispatched" and plan.dispatch_documents_required:
-            from app.services.delivery_preparation import dispatch_documents_ready
+            from app.services.delivery_preparation import dispatch_documents_ready, packing_verified
 
             if not dispatch_documents_ready(plan):
-                raise APIError(409, "dispatch_documents_required", "请核对本批包装并生成商业发票与装箱单，再记录发运。")
+                raise APIError(409, "dispatch_documents_required", "请先生成本批商业发票与装箱单，再核对包装。")
+            if not packing_verified(plan):
+                raise APIError(409, "dispatch_packages_unchecked", "请按装箱单核对所有包装后，再记录发运。")
     elif stage == "arrival":
         dispatch = _latest(plan, "dispatch")
         if dispatch is None or dispatch.outcome != "dispatched":
@@ -257,7 +266,7 @@ def record_actual(
         from app.services.delivery_chat import preparation_reply
 
         preparation = preparation_reply(db, deal, "准备发运单据", plan.number if isinstance(plan, delivery.DeliveryRelease) else None)
-        follow_up = preparation.text if preparation else "请核对包装并生成商业发票与装箱单。"
+        follow_up = preparation.text if preparation else "请核对发运资料并生成商业发票与装箱单。"
 
     else:
         follow_up = "请处理验收问题后再记录复验。"

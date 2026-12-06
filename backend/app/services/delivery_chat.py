@@ -66,11 +66,22 @@ def update_dispatch_in_chat(db, actor, deal, content, attachment, release) -> As
         delivery_preparation.save_dispatch(db, deal, actor, record, plan, updated, issue=False, announce=False)
     missing = [delivery_preparation.DISPATCH_FIELDS[field] for field in delivery_preparation.missing_dispatch_fields(updated)]
     summary = f"已填入 {len(updated.packages)} 件包装。" if packing_pdf or packing_rows else "已更新右侧发运资料。"
-    guidance = f"还需补充{'、'.join(missing)}。" if missing else "请在右侧核对并勾选包装，再生成商业发票和装箱单。"
+    guidance = f"还需补充{'、'.join(missing)}。" if missing else dispatch_guidance(plan)
     return AssistantReply(summary + guidance, {
         "delivery_preparation": {"mode": "dispatch", "release_number": release},
         "packing_import": True, "revision": deal.revision,
     })
+
+
+def dispatch_guidance(plan) -> str:
+    inspection = plan.actual.get("inspection")
+    if not inspection or inspection.outcome != "passed":
+        return "验收通过并交接后，可在右侧生成商业发票和装箱单。"
+    if not delivery_preparation.dispatch_documents_ready(plan):
+        return "请在右侧核对发运资料并生成商业发票和装箱单。"
+    if not delivery_preparation.packing_verified(plan):
+        return "请按装箱单逐件核对右侧包装并保存。"
+    return "装箱已核对。承运方提货后，请记录实际发运。"
 
 
 def preparation_reply(db, deal, content: str, release: int | None) -> AssistantReply | None:
@@ -86,6 +97,7 @@ def preparation_reply(db, deal, content: str, release: int | None) -> AssistantR
         return AssistantReply("请先在聊天中选择要处理的交付批次，再发送请求。")
     try:
         prepared = delivery_preparation.view(db, deal, release)
+        plan = delivery.release_plan(delivery.record_for(deal), release)
     except APIError as error:
         if error.code in {"delivery_release_required", "order_confirmation_required"}:
             return AssistantReply(error.message)
@@ -109,8 +121,15 @@ def preparation_reply(db, deal, content: str, release: int | None) -> AssistantR
             if document in prepared.procedures
         )
         details["sources"] = sources[:12]
-        summary = f"已整理 {len(items)} 项验收检查。" if items else "需要补充本单的验收项目。"
-        return AssistantReply(f"{heading}{summary} 打开验收清单后可核对并保存。", details)
+        if (inspection := plan.actual.get("inspection")) and inspection.outcome == "passed":
+            guidance = "本批验收已通过，可以查看已保存的清单。"
+        elif not prepared.inspection.reviewed:
+            guidance = f"已整理 {len(items)} 项验收检查，请在右侧确认清单。"
+        elif delivery_preparation.inspection_checklist_ready(plan):
+            guidance = "验收项目已核对，请在右侧记录验收结果并交接。"
+        else:
+            guidance = "请在右侧逐项核对验收清单并保存。"
+        return AssistantReply(heading + guidance, details)
 
     draft = prepared.dispatch
     goods = "、".join(f"{line.sku} × {line.quantity}" for line in draft.lines) or "待填写货物"
@@ -118,9 +137,9 @@ def preparation_reply(db, deal, content: str, release: int | None) -> AssistantR
                if field != "packages"]
     if not draft.packages:
         missing.append("包装明细")
-    note = f"待补充{'、'.join(missing)}。" if missing else "请核对发运资料。"
+    note = f"待补充{'、'.join(missing)}。" if missing else dispatch_guidance(plan)
     if any(CHAT_DISPATCH_FIELDS.get(label) for label in missing):
         note += "地址或交货地点可在对话按「字段：值」回复，也可在右侧填写。"
     if not draft.packages:
         note += "可在对话上传仓库包装表 PDF，或回复「包装: 标记 | 类型 | 长 | 宽 | 高 | 净重 | 毛重 | 型号 | 数量 | 序列号」（厘米、千克，每箱一行）。"
-    return AssistantReply(f"{heading}本批货物 {goods}。{note} 核对后可生成商业发票和装箱单。", details)
+    return AssistantReply(f"{heading}本批货物 {goods}。{note}", details)

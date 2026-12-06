@@ -367,6 +367,26 @@ def test_delivery_plan_actual_retry_and_completion_use_real_confirmations(
             "actual_at": moment(8, 10).isoformat(),
         },
     )
+    blocked = _confirm(client, thread, retry, expected=409)
+    assert blocked.json()["error"]["code"] == "inspection_checklist_incomplete"
+    preparation = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery/preparation"
+    checklist = client.get(preparation).json()["inspection"]
+    assert checklist["items"]
+    approved = client.put(f"{preparation}/inspection", json={
+        "base_revision": revision, "checklist": {**checklist, "reviewed": True},
+    })
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["record"]["inspection_checklist"]["items"][0]["result"] == "pending"
+    checked = client.put(f"{preparation}/inspection", json={
+        "base_revision": approved.json()["revision"],
+        "checklist": {"reviewed": True, "items": [{**item, "result": "passed"} for item in checklist["items"]]},
+    })
+    assert checked.status_code == 200, checked.text
+    retry = _propose(
+        client, test_database, thread, f"记录实际验收通过：{title}，实际时间 2026-12-08 10:00+08:00。",
+        {"kind": "delivery_actual", "target": title, "stage": "inspection", "outcome": "passed",
+         "actual_at": moment(8, 10).isoformat()},
+    )
     _confirm(client, thread, retry)
     revision, delivery_state = _state(test_database)
     assert delivery_state["actual_history"]["inspection"][-1]["outcome"] == "passed"
@@ -403,7 +423,6 @@ def test_delivery_plan_actual_retry_and_completion_use_real_confirmations(
     assert shipment["buyer_address"] == "Rehearsal buyer address"
     assert shipment["packages"][0]["items"][0]["quantity"] == 2
     assert shipment["packages"][0]["checked"] is False
-    shipment["packages"][0]["checked"] = True
     revision, _ = _state(test_database)
     shipment.update(
         dispatch_date="2026-12-08", delivery_term="DAP", delivery_place="Rehearsal destination",
@@ -412,6 +431,27 @@ def test_delivery_plan_actual_retry_and_completion_use_real_confirmations(
         "shipment": shipment, "base_revision": revision, "issue": True,
     })
     assert issue.status_code == 200, issue.text
+    assert not issue.json()["record"]["dispatch_draft"]["packages"][0]["checked"]
+    assert len(issue.json()["record"]["dispatch_issues"]) == 1
+    for kind in ("invoice", "packing-list"):
+        document = client.get(f"{preparation}/1/{kind}.pdf")
+        assert document.status_code == 200
+        assert document.content.startswith(b"%PDF-")
+    dispatched = _propose(
+        client, test_database, thread, f"记录实际发运：{title}，实际时间 2026-12-08 12:00+08:00。",
+        {"kind": "delivery_actual", "target": title, "stage": "dispatch", "outcome": "dispatched",
+         "actual_at": moment(8, 12).isoformat()},
+    )
+    blocked = _confirm(client, thread, dispatched, expected=409)
+    assert blocked.json()["error"]["code"] == "dispatch_packages_unchecked"
+    shipment = issue.json()["record"]["dispatch_draft"]
+    shipment["packages"][0]["checked"] = True
+    packed = client.put(f"{preparation}/dispatch", json={
+        "shipment": shipment, "base_revision": issue.json()["revision"], "issue": False,
+    })
+    assert packed.status_code == 200, packed.text
+    assert packed.json()["record"]["dispatch_draft"]["packages"][0]["checked"]
+    assert len(packed.json()["record"]["dispatch_issues"]) == 1
     dispatched = _propose(
         client, test_database, thread, f"记录实际发运：{title}，实际时间 2026-12-08 12:00+08:00。",
         {"kind": "delivery_actual", "target": title, "stage": "dispatch", "outcome": "dispatched",
