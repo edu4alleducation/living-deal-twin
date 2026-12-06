@@ -343,6 +343,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
         setChats(current => current?.map(item => item.id === chat.id ? { ...item, title: chat.title } : item) ?? null);
       }} />}
     {overviewOpen && dealId && <DealOverviewDialog id={dealId} initialDelivery={overviewOpen.section === "delivery"}
+      initialRelease={deliveryRelease?.dealId === dealId ? deliveryRelease.number : workflowRelease}
       initialFinding={overviewOpen.findingId} onSelectRelease={number => setDeliveryRelease({ dealId, number })}
       onClose={() => setOverviewOpen(null)} />}
   </div>;

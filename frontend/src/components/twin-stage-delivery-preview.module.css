@@ -1376,13 +1376,13 @@
 .transportTiming h4 { margin:0; font-size:13px; line-height:1.5; font-weight:500; color:#b9ccdd; }
 .contextFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 14px; margin-top:12px; }
 
-.preview[data-chat] .layout {
+.preview[data-drawer] .layout {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto;
 }
 
 @media (min-width: 701px) {
-  .preview[data-chat] .proposalTimes {
+  .preview[data-drawer] .proposalTimes {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

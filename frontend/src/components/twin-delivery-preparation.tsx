@@ -28,54 +28,22 @@ function TextInput({ label, value, onChange, maxLength = 500 }: {
     onChange={event => onChange(event.target.value)} /></Field>;
 }
 
-function ChecklistEditor({ checklist, onChange, procedures, dealId, readOnly }: {
-  checklist: Checklist; onChange: (value: Checklist) => void;
-  procedures: Preparation["procedures"]; dealId: string; readOnly: boolean;
+function ChecklistView({ checklist, procedures, dealId }: {
+  checklist: Checklist; procedures: Preparation["procedures"]; dealId: string;
 }) {
   const items = checklist.items ?? [];
-  function changeItem(index: number, patch: Partial<Schemas["InspectionItem"]>, structure = false) {
-    onChange({
-      ...checklist, reviewed: structure ? false : checklist.reviewed,
-      items: items.map((item, row) => row === index ? { ...item, ...patch } : item),
-    });
-  }
-  return <div className="grid gap-3">
-    {!items.length && <p className="text-sm text-slate-300">尚无验收项目。可添加现场检查或引用已核对的程序文件。</p>}
-    {items.map((item, index) => <fieldset key={index} className="grid gap-3 rounded-lg border border-white/15 p-3">
-      <legend className="px-1 text-sm font-semibold">项目 {index + 1}</legend>
-      {item.requirement_id ? <div className="text-sm"><span className="text-slate-300">买方要求</span><p>{item.instruction}</p></div>
-        : <TextInput label="检查内容" value={item.instruction} onChange={instruction => changeItem(index, { instruction }, true)} />}
-      <Field label="依据程序">
-        <select className={fieldClass()} value={item.procedure_document_id ?? ""} onChange={event => changeItem(index, {
-          procedure_document_id: event.target.value || null,
-        }, true)}>
-          <option value="">未关联</option>
-          {Object.entries(procedures ?? {}).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select>
-      </Field>
-      {item.procedure_document_id && <a className="text-sm text-sky-300 underline" target="_blank" rel="noreferrer"
-        href={`/api/v1/deals/${dealId}/documents/${item.procedure_document_id}/file`}>查看程序文件</a>}
-      <Field label="结果">
-        <select className={fieldClass()} value={item.result ?? "pending"} onChange={event => changeItem(index, {
-          result: event.target.value as Schemas["InspectionItem"]["result"],
-        })}>
-          <option value="pending">待检查</option><option value="passed">通过</option>
-          <option value="failed">未通过</option><option value="not_applicable">不适用</option>
-        </select>
-      </Field>
-      <Field label="实测值或观察记录"><textarea className={fieldClass()} rows={2} maxLength={500} value={item.observation ?? ""}
-        onChange={event => changeItem(index, { observation: event.target.value })} /></Field>
-      {!readOnly && <Button tone="quiet" type="button" className="justify-self-start" onClick={() => onChange({
-        ...checklist, reviewed: false, items: items.filter((_, row) => row !== index),
-      })}>移除项目</Button>}
-    </fieldset>)}
-    {!readOnly && <Button tone="quiet" type="button" className="justify-self-start" disabled={items.length >= 60}
-      onClick={() => onChange({ ...checklist, reviewed: false, items: [...items, { instruction: "", result: "pending", observation: "" }] })}>
-      <Icon name="plus" size={14} />添加检查项目
-    </Button>}
-    {items.length > 0 && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={checklist.reviewed ?? false}
-      onChange={event => onChange({ ...checklist, reviewed: event.target.checked })} />已核对验收清单</label>}
-  </div>;
+  if (!items.length) return <p className="text-sm text-slate-300">此批暂无指定的验收项目。</p>;
+
+  return <ol className="ml-5 grid list-decimal gap-3" aria-label="验收检查项目">
+    {items.map((item, index) => <li key={index} className="pl-1">
+      <p>{item.instruction}</p>
+      {item.procedure_document_id && procedures?.[item.procedure_document_id] &&
+        <a className="text-sm text-sky-300 underline" target="_blank" rel="noreferrer"
+          href={`/api/v1/deals/${dealId}/documents/${item.procedure_document_id}/file`}>
+          {procedures[item.procedure_document_id]}
+        </a>}
+    </li>)}
+  </ol>;
 }
 
 function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readOnly, plannedDate, importPackingSheet }: {
@@ -209,23 +177,20 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
   }, [dealId, releaseNumber, attempt]);
 
   async function save(issue = false) {
-    if (!data || busy || !editable) return;
+    if (!data || busy || !editable || mode !== "dispatch") return;
     setBusy(true);
     setFeedback(undefined);
     setError("");
     const scope = { base_revision: data.revision, release_number: releaseNumber };
     try {
-      const updated = mode === "inspection"
-        ? await productApi.saveInspectionChecklist(dealId, { ...scope, checklist: data.inspection })
-        : await productApi.saveDispatchPreparation(dealId, { ...scope, shipment: data.dispatch, issue });
+      const updated = await productApi.saveDispatchPreparation(dealId, { ...scope, shipment: data.dispatch, issue });
       const plan = releaseNumber ? updated.record.releases?.find(item => item.number === releaseNumber) : updated.record;
       setData(current => {
         if (!current) return current;
         return {
           ...current,
           revision: updated.revision,
-          dispatch: mode === "dispatch" ? plan?.dispatch_draft ?? current.dispatch : current.dispatch,
-          inspection: mode === "inspection" ? plan?.inspection_checklist ?? current.inspection : current.inspection,
+          dispatch: plan?.dispatch_draft ?? current.dispatch,
           issues: plan?.dispatch_issues ?? [],
         };
       });
@@ -269,19 +234,17 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
           </li>;
         })}
       </ul>}
-      <fieldset className="grid min-w-0 gap-4" disabled={!editable || busy}>
-        {mode === "inspection"
-          ? <ChecklistEditor checklist={data.inspection} dealId={dealId} procedures={data.procedures}
-            readOnly={!editable} onChange={inspection => setData({ ...data, inspection })} />
-          : <DispatchEditor shipment={data.dispatch} lockedPrices={data.locked_prices ?? false} lockedFreight={data.locked_freight ?? false} readOnly={!editable}
-            plannedDate={data.planned_dispatch_date} importPackingSheet={file => void importPackingSheet(file)}
-            onChange={dispatch => setData({ ...data, dispatch })} />}
-      </fieldset>
-      {editable && <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" tone={mode === "dispatch" ? "quiet" : "default"} disabled={busy}
-          onClick={() => void save()}>{mode === "inspection" ? "保存验收清单" : "保存草稿"}</Button>
-        {mode === "dispatch" && <Button type="button" disabled={busy} onClick={() => void save(true)}>生成商业发票及装箱单</Button>}
-      </div>}
+      {mode === "inspection" ? <ChecklistView checklist={data.inspection} dealId={dealId} procedures={data.procedures} /> : <>
+        <fieldset className="grid min-w-0 gap-4" disabled={!editable || busy}>
+          <DispatchEditor shipment={data.dispatch} lockedPrices={data.locked_prices ?? false} lockedFreight={data.locked_freight ?? false}
+            readOnly={!editable} plannedDate={data.planned_dispatch_date} importPackingSheet={file => void importPackingSheet(file)}
+            onChange={dispatch => setData({ ...data, dispatch })} />
+        </fieldset>
+        {editable && <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" tone="quiet" disabled={busy} onClick={() => void save()}>保存草稿</Button>
+          <Button type="button" disabled={busy} onClick={() => void save(true)}>生成商业发票及装箱单</Button>
+        </div>}
+      </>}
       {feedback?.mode === mode && <p role="status" className="text-sm text-emerald-200">{feedback.text}</p>}
     </>}
     {error && <p role="alert" className="text-sm text-rose-200">{error} <button type="button" className="underline"
