@@ -74,17 +74,7 @@
 .planningRow strong { font-size:13px; font-weight:500; }
 .planningRow p { margin:3px 0 0; font-size:11px; color:#8e9fb2; }
 .verificationFooter { display:flex; flex-shrink:0; justify-content:flex-end; align-items:center; margin-top:16px; }
-.verificationButton { display:inline-flex; align-items:center; gap:12px; width:fit-content; max-width:100%; min-height:48px; padding:7px 13px 7px 10px; border:1px solid #536e884f; border-radius:6px; background:linear-gradient(110deg,#24374b24,#26374a0b); color:#b5cbdc; text-align:left; transition:border-color .16s,background .16s; }
-.verificationButton:disabled { opacity:.84; cursor:default; }
-.verificationButton>svg { flex-shrink:0; margin-left:4px; color:#6d889e; }
-.verificationButton[data-confirmed="true"] { border-color:#6b93ae66; background:#20384b44; }
-.verificationReady .verificationLabel { font:inherit; }
-.verificationLabel { font-size:.875rem; line-height:1.5; font-weight:500; white-space:nowrap; }
-.verificationProgress { position:relative; display:grid; place-items:center; width:32px; height:32px; flex-shrink:0; }
-.verificationProgress>svg { position:absolute; inset:0; width:100%; height:100%; fill:none; stroke-width:1.6; }
-.verificationProgress>span { color:#9dbed5; font-size:11px; line-height:1; font-variant-numeric:tabular-nums; }
-.verificationTrack { stroke:#48607859; }
-.verificationFill { stroke:#8bb9d5; stroke-linecap:round; transform:rotate(-90deg); transform-origin:18px 18px; }
+.orbitAction { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:.45rem; }
 .quoteSection { margin-top:0; padding:0; }
 .sectionHead h2 { font-size:18px; }
 .sectionHead h3 { margin:0; font-size:17px; font-weight:500; }
@@ -367,8 +357,8 @@
 .main[data-pinned] .orbitWorkspace > [data-stacked] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: clamp(10.5rem, 33dvh, 17rem) minmax(0, 1fr);
-  gap: .9rem;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: .45rem;
   flex: 1 1 auto;
   height: 100%;
   min-height: 0;
@@ -377,6 +367,10 @@
   justify-content: center;
   align-items: center;
   transform: none;
+  height: auto;
+  container-type: inline-size;
+  gap: .35rem;
+  padding-block: .1rem .25rem;
 }
 .main[data-pinned] .orbitWorkspace [data-orbit-stage] {
   width: clamp(9.5rem, 29dvh, 15rem);
@@ -390,3 +384,29 @@
 .main[data-pinned] .orbitWorkspace section { height: 100%; min-height: 0; padding: .8rem 1rem; }
 .main[data-pinned] .panelScroll { flex: 1 1 auto; }
 .panelScroll [data-revealed-finding] { background-color: #25456766; border-radius: .55rem; }
+
+.stageNavTarget { position: relative; display: inline-grid; }
+.stageProgressSlot {
+  position: absolute;
+  inset-block-start: calc(100% + .45rem);
+  justify-self: center;
+  z-index: 2;
+  pointer-events: none;
+}
+.stageProgress {
+  position: relative;
+  display: grid;
+  width: 2.45rem;
+  height: 2.45rem;
+  place-items: center;
+  border-radius: 50%;
+  color: #b2cce1;
+  background: #152334;
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+.stageProgress svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 1.8; }
+.stageProgress circle:first-child { stroke: #3a5169; }
+.stageProgress circle:last-child { stroke: #81b2d4; stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
+.stageProgress[data-complete] { color: #d4ffed; box-shadow: 0 0 1rem #52e4b476; }
+.stageProgress[data-complete] circle:last-child { stroke: #85efc6; }

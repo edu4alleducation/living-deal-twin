@@ -46,20 +46,20 @@
 
 .editorPanel::before,
 .previewPanel::before {
-  top: -5px;
-  left: -5px;
+  top: -1px;
+  left: -1px;
   border-right: 0;
   border-bottom: 0;
-  border-radius: 15px 0 0;
+  border-top-left-radius: inherit;
 }
 
 .editorPanel::after,
 .previewPanel::after {
-  right: -5px;
-  bottom: -5px;
+  right: -1px;
+  bottom: -1px;
   border-top: 0;
   border-left: 0;
-  border-radius: 0 0 15px;
+  border-bottom-right-radius: inherit;
 }
 
 .editorScroll,
@@ -620,18 +620,7 @@
   gap: 8px;
 }
 
-.approvedMark {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 5px 9px;
-  border: 1px solid rgba(123, 202, 161, .38);
-  border-radius: 999px;
-  color: #a8ddb9;
-  font-size: .8125rem;
-  line-height: 1.25;
-  white-space: nowrap;
-}
+.approvedHeader[data-confirmed] { flex-direction: column; }
 
 .pendingMark {
   color: #a9c0d5;

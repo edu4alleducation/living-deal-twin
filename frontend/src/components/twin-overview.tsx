@@ -48,6 +48,7 @@ type TwinOverviewProps = {
   onOpenChat: () => void;
   showTooltips?: boolean;
   stacked?: boolean;
+  graphFooter?: ReactNode;
   panelRef: RefObject<HTMLElement | null>;
   panelHeadingId: string;
   children: ReactNode;
@@ -74,7 +75,7 @@ function pendingStatus(count: number) {
   return count ? `${count} 项待处理` : "暂无待处理";
 }
 
-export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef, panelHeadingId, children, showTooltips = true, stacked }: TwinOverviewProps) {
+export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef, panelHeadingId, children, showTooltips = true, stacked, graphFooter }: TwinOverviewProps) {
   const graphRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const dogRef = useRef<HTMLDivElement>(null);
@@ -333,7 +334,7 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
             </span>
           ) : null}
         </div>
-
+        {graphFooter}
       </div>
 
       <section

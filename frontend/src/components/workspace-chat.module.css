@@ -109,7 +109,7 @@
   color: #d9e5f2;
 }
 .replySection h3 { margin: 0; color: #f3f8ff; font-size: .875rem; font-weight: 650; }
-.pendingTask { color: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; }
+.pendingTask { font-size: inherit; color: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; }
 .pendingTask:hover, .pendingTask:focus-visible { color: #f7cf75; text-decoration: underline; }
 .reply .findingLink, .selectedTask .findingLink {
   min-height: 0;
@@ -514,12 +514,13 @@ a.messageFile {
 .guidedReply { min-width: 0; }
 .guidedReply + .guidedReply { margin-top: var(--message-separation, 1.1rem); }
 .guidedBubble {
+  font-size: .875rem;
   padding: clamp(.75rem, 2vw, 1.2rem);
   border: 1px solid #39536c;
   border-radius: .3rem 1rem 1rem 1rem;
   background: #1b293a;
 }
-.guidedBubble > h2 { margin: 0 0 .35rem; color: #edf6ff; font-size: 1.15rem; font-weight: 700; }
+.guidedBubble > h2 { margin: 0 0 .35rem; color: #edf6ff; font-size: inherit; font-weight: 700; }
 .guidedBubble > p { margin: 0 0 .75rem; color: #c5d8ed; line-height: 1.55; }
 .guidedActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; margin-top: .8rem; }
 .workflowLinks { display: contents; }
@@ -542,31 +543,18 @@ a.messageFile {
 }
 .deliverySummary dd { margin: 0; color: #eaf4ff; }
 
-.quickQuestions { position: relative; }
-.composer .quickButton {
-  display: grid;
-  place-items: center;
-  padding: .35rem;
-  color: #acd4fc;
-  background: #28496a;
-}
-
-.homeConversation .messageForm[data-quick-questions] {
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
-  gap: .35rem;
-}
+.messageForm[data-quick-questions] { position: relative; gap: .35rem; }
 .homeConversation .messageForm[data-quick-questions] > .addAttachment { order: 0; grid-column: 1; }
-.homeConversation .messageForm[data-quick-questions] > .quickQuestions { order: 0; grid-column: 2; }
-.homeConversation .messageForm[data-quick-questions] > textarea { order: 0; grid-column: 3; }
-.homeConversation .messageForm[data-quick-questions] > button:last-child { order: 0; grid-column: 4; }
+.homeConversation .messageForm[data-quick-questions] > textarea { order: 0; grid-column: 2; }
+.homeConversation .messageForm[data-quick-questions] > button:last-child { order: 0; grid-column: 3; }
 .homeConversation .messageForm[data-quick-questions] .composerAttachments { grid-column: 1 / -1; }
 
 .quickMenu {
   position: absolute;
   z-index: 10;
   inset-block-end: calc(100% + .65rem);
-  inset-inline-start: -2.4rem;
-  width: min(19rem, calc(100vw - 5rem));
+  inset-inline-start: 0;
+  width: min(19rem, 100%);
   max-height: min(22rem, 45dvh);
   overflow: auto;
   padding: .45rem;

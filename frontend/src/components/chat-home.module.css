@@ -27,7 +27,7 @@
   border-radius: .55rem;
   background: #131e2e;
   color: #eaf2fc;
-  font-size: .9rem;
+  font-size: .875rem;
 }
 
 .taskToggle { border-color: #496d96; background: #1d3551; }
@@ -47,7 +47,7 @@
 
 .stage {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   flex-direction: column;
   width: min(100%, 48rem);
   min-height: 0;

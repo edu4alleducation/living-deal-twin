@@ -335,7 +335,7 @@ function DocumentPicker({
 function ConfirmationSummary({ dealId, record, quotation }: { dealId: string; record: BuyerConfirmationRecord; quotation: QuotationReference | null }) {
   return <section className={styles.formCard} aria-labelledby="buyer-stage-summary-heading">
     <header className={styles.summaryHeader}>
-      <div><span className={styles.confirmedMark}><Icon name="check" size={14} />已记录买方接受</span><h3 id="buyer-stage-summary-heading">接受摘要</h3></div>
+      <div><span className={handoverStyles.approvedPill}><Icon name="check" size={14} />已记录买方接受</span><h3 id="buyer-stage-summary-heading">接受摘要</h3></div>
     </header>
     <div className={styles.cardBody}><dl className={styles.summaryFacts}>
       <div><dt>买方确认日期</dt><dd>{formatCompactDate(record.date)}</dd></div>

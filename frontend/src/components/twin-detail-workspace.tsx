@@ -120,6 +120,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const uploadIntent = useRef<UploadRequest | null>(null);
   const evidenceRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [progressTarget, setProgressTarget] = useState<HTMLSpanElement | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const tabBodyRef = useRef<HTMLDivElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
@@ -565,13 +566,24 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       <header className={stageStyles.heading} style={{flexShrink:0}}>
         {!pinned && <div className={stageStyles.titleRow}><h1>{deal.title}</h1><span className={stageStyles.stageLabel}>{deal.status === "archived" ? "已归档" : deal.delivery_completed ? "交付完成" : workflowSteps[progress].title}</span></div>}
         <div className={stageStyles.headerBottom}>{!pinned && <TwinCounterparty deal={deal} compact className={stageStyles.company} />}<nav className={stageStyles.stageNav} aria-label="商机阶段">
-          {workflowSteps.map((step,index) => <span className={stageStyles.stageNavItem} key={step.id}><button type="button" disabled={!step.reached} aria-current={currentTab !== "activity" && stageIndex === index ? "step" : undefined} className={stageStyles.stageStep} data-state={index < progress || deal.delivery_completed ? "done" : index === progress ? "current" : "future"} title={step.reached ? step.title : `完成${workflowSteps[index-1]?.title}后开启`} onClick={() => setActiveTab(step.id)}>{step.title}</button>{index < workflowSteps.length-1 && <span className={stageStyles.stageSeparator} aria-hidden="true">»</span>}</span>)}
+          {workflowSteps.map((step, index) => <span className={stageStyles.stageNavItem} key={step.id}>
+            <span className={stageStyles.stageNavTarget}>
+              <button type="button" disabled={!step.reached}
+                aria-current={currentTab !== "activity" && stageIndex === index ? "step" : undefined}
+                className={stageStyles.stageStep}
+                data-state={index < progress || deal.delivery_completed ? "done" : index === progress ? "current" : "future"}
+                title={step.reached ? step.title : `完成${workflowSteps[index - 1]?.title}后开启`}
+                onClick={() => setActiveTab(step.id)}>{step.title}</button>
+              {pinned && index === 0 && <span ref={setProgressTarget} className={stageStyles.stageProgressSlot} />}
+            </span>
+            {index < workflowSteps.length - 1 && <span className={stageStyles.stageSeparator} aria-hidden="true">»</span>}
+          </span>)}
         </nav></div>
       </header>
       {feishuUpload && <div className={styles.notice}><span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span><Button disabled={!canUpload || busyAction !== null} onClick={() => beginUpload(undefined,true)}>上传资料</Button></div>}
       {error && <p role="alert">{error}</p>}
       {currentTab === "activity" ? <div className={styles.tabContent}><DealProgress deal={deal} items={history?.items ?? []} loading={historyLoading && !historyError} error={historyError} hasMore={Boolean(history?.next_cursor)} nextStep={nextStep} delivery={delivery} order={currentOrder} onRetry={() => { invalidateApiRead("getActivity",dealId); setHistoryAttempt(value=>value+1); }} onLoadMore={() => void loadMoreHistory()} onEvidence={openEvidence} onOpenContext={context => context === "commercial" ? setActiveTab("commercial") : selectSection(context)} /></div>
-        : stageIndex === 0 ? <div className={styles.verificationContent}><TwinVerificationStage deal={deal} job={job} stacked={pinned} findingFocus={findingFocus} state={deliveryCase} sectionProps={sectionProps} selected={panel} onSelect={selectSection} onAskAgent={askAgent} onProceed={() => { setActiveTab("quote"); void loadDeal(); }} /></div>
+        : stageIndex === 0 ? <div className={styles.verificationContent}><TwinVerificationStage deal={deal} job={job} stacked={pinned} progressTarget={progressTarget} findingFocus={findingFocus} state={deliveryCase} sectionProps={sectionProps} selected={panel} onSelect={selectSection} onAskAgent={askAgent} onProceed={() => { setActiveTab("quote"); void loadDeal(); }} /></div>
         : !delivery ? deliveryCase.error ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} /> : <LoadingBlock lines={4} />
         : stageIndex === 1 ? <div className={stageStyles.quotationWorkspace}><TwinQuoteStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("buyer")} /></div>
         : stageIndex === 2 ? <div className={stageStyles.buyerWorkspace}><TwinBuyerStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("delivery")} /></div>

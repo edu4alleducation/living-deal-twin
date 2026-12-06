@@ -278,13 +278,12 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
   const history = external ? records : records.slice(0, -1);
   const issueTerms = latest ? cloneTerms(latest.terms) : null;
   return <section className={styles.approvedSummary} aria-label={buyerConfirmed ? "已批准的我方报价" : "我方报价记录"}>
-    <header className={styles.approvedHeader}>
+    <header className={styles.approvedHeader} data-confirmed={buyerConfirmed || undefined}>
+      {buyerConfirmed && <span className={handoverStyles.approvedPill}><Icon name="check" size={13} />已批准</span>}
       <h3>{external?.fileName ?? latest?.reference ?? "报价记录"}</h3>
-      {buyerConfirmed
-        ? <span className={styles.approvedMark}><Icon name="check" size={13} />已批准</span>
-        : onCreateVersion
-          ? <Button type="button" tone="quiet" className={styles.secondaryAction} onClick={onCreateVersion}><Icon name="plus" size={14} />创建新版本</Button>
-          : <span className={styles.pendingMark}>待买方确认</span>}
+      {!buyerConfirmed && (onCreateVersion
+        ? <Button type="button" tone="quiet" className={styles.secondaryAction} onClick={onCreateVersion}><Icon name="plus" size={14} />创建新版本</Button>
+        : <span className={styles.pendingMark}>待买方确认</span>)}
     </header>
     <dl className={styles.approvedFacts}>
       <div><dt>{latest ? "报价日期" : "记录日期"}</dt><dd>{dateLabel(latest?.issued_at ?? approvedAt)}</dd></div>

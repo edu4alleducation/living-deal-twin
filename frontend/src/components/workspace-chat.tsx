@@ -221,12 +221,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const taskGuidanceId = useId();
   const quickQuestionsId = useId();
   const [quickQuestionsOpen, setQuickQuestionsOpen] = useState(false);
-  const quickQuestions = useRef<HTMLDivElement>(null);
-  const quickButton = useRef<HTMLButtonElement>(null);
+  const composerControls = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!quickQuestionsOpen) return;
     const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !quickQuestions.current?.contains(event.target)) setQuickQuestionsOpen(false);
+      if (event.target instanceof Node && !composerControls.current?.contains(event.target)) setQuickQuestionsOpen(false);
     };
     document.addEventListener("pointerdown", dismiss);
     return () => document.removeEventListener("pointerdown", dismiss);
@@ -437,6 +436,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }} /> : null;
   const replying = busy || Boolean(feed?.items.some(item =>
     item.pending && item.details?.action !== "recovery_research"));
+  const showQuickQuestions = Boolean(quickQuestionsOpen && dealId && threadId && !reportDelay
+    && !draft && !replying && !recording && !hasAttachments);
   const fresh = !dealId && !savedId;
   const tradeReviewForm = dealId && delivery && threadId && !reportDelay && registrationDocument && tradeReview && canReviewTrade && (
     <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}
@@ -1039,9 +1040,23 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         messageInput.current?.focus();
       }}>取消报告</button>
     </div>}
-    <div className={styles.composer} role="group" aria-label="消息编辑器">
+    <div className={styles.composer} role="group" aria-label="消息编辑器" onClick={event => {
+      if (event.target !== event.currentTarget && event.target !== composerControls.current) return;
+      messageInput.current?.focus({ preventScroll: true });
+      setQuickQuestionsOpen(!draft);
+    }}>
       {!inlineWorkflow && selectedTaskPanel}
-      <form className={styles.messageForm} data-quick-questions={Boolean(dealId && !reportDelay) || undefined} onSubmit={event => { event.preventDefault(); void send(); }}>
+      <form ref={composerControls} className={styles.messageForm} data-quick-questions={Boolean(dealId && !reportDelay) || undefined}
+        onSubmit={event => { event.preventDefault(); void send(); }}
+        onBlur={event => {
+          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setQuickQuestionsOpen(false);
+        }}
+        onKeyDown={event => {
+          if (event.key !== "Escape" || !showQuickQuestions) return;
+          event.stopPropagation();
+          messageInput.current?.focus({ preventScroll: true });
+          setQuickQuestionsOpen(false);
+        }}>
         {hasAttachments && <div className={styles.composerAttachments} aria-label="待发送附件">
           {attachments.map(({ file, id }) => <div className={styles.attachment} key={id}>{file.name}
             <button type="button" disabled={busy} onClick={() => {
@@ -1066,40 +1081,32 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         }} />
         <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
           disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
-        {dealId && !reportDelay && <div className={styles.quickQuestions} ref={quickQuestions} onKeyDown={event => {
-          if (event.key !== "Escape" || !quickQuestionsOpen) return;
-          event.stopPropagation();
-          setQuickQuestionsOpen(false);
-          quickButton.current?.focus();
-        }}>
-          <button type="button" ref={quickButton} className={styles.quickButton} aria-label="快捷提问" title="快捷提问"
-            aria-expanded={quickQuestionsOpen} aria-controls={quickQuestionsOpen ? quickQuestionsId : undefined}
-            disabled={!threadId || replying || recording || hasAttachments}
-            onClick={() => setQuickQuestionsOpen(open => !open)}><Icon name="paper-plane" size={18} /></button>
-          {quickQuestionsOpen && <div id={quickQuestionsId} className={styles.quickMenu} role="group" aria-label="快捷提问选项">
-            {[{ title: "当前商机", questions: dealQuestions },
-              { title: stageQuestions[promptStage].title, questions: contextualQuestions }].map(group =>
-              <div key={group.title}>
-                <p>{group.title}</p>
-                {group.questions.map(question => <button type="button" key={question}
-                  disabled={replying || recording || hasAttachments}
-                  onClick={() => {
-                    setQuickQuestionsOpen(false);
-                    messageInput.current?.focus({ preventScroll: true });
-                    void send(question, true);
-                  }}>{question}</button>)}
-              </div>)}
-          </div>}
-        </div>}
         <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
           aria-describedby={task && threadId && !reportDelay ? taskGuidanceId : undefined}
-          onChange={event => { request.current = null; setDraft(event.target.value); }}
+          aria-controls={showQuickQuestions ? quickQuestionsId : undefined}
+          onKeyUp={event => { if (event.key === "Tab" && !draft) setQuickQuestionsOpen(true); }}
+          onClick={() => setQuickQuestionsOpen(!draft)}
+          onChange={event => { request.current = null; setQuickQuestionsOpen(false); setDraft(event.target.value); }}
           onKeyDown={event => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault();
               void send();
             }
           }} />
+        {showQuickQuestions && <div id={quickQuestionsId} className={styles.quickMenu} role="group" aria-label="快捷提问选项">
+          {[{ title: "当前商机", questions: dealQuestions },
+            { title: stageQuestions[promptStage].title, questions: contextualQuestions }].map(group =>
+            <div key={group.title}>
+              <p>{group.title}</p>
+              {group.questions.map(question => <button type="button" key={question}
+                disabled={replying || recording || hasAttachments}
+                onClick={() => {
+                  messageInput.current?.focus({ preventScroll: true });
+                  setQuickQuestionsOpen(false);
+                  void send(question, true);
+                }}>{question}</button>)}
+            </div>)}
+        </div>}
         {recording || !sendable
           ? <button type="button" aria-label={recording ? "停止录音" : "麦克风"} onClick={dictate} disabled={busy}>
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">

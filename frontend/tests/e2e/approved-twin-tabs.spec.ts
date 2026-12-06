@@ -144,7 +144,7 @@ test("verification keeps product fields aligned and future stages locked", async
   const nav = page.getByRole("navigation", { name: "商机阶段" });
   await expect(nav.getByRole("button")).toHaveCount(4);
   await expect(nav.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: /等待评估完成|完成待处理事项后确认/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /确认核验，进入报价|核验已确认 · 查看报价/ })).toHaveCount(0);
   const row = page.getByRole("button", { name: /我方可提供：.*买方要求：.*250 gpm/ });
   await row.click();
   await expect(page.getByText("100 psi net pressure", { exact: true })).toBeVisible();

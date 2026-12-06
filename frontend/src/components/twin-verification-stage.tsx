@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { getTwinOverviewCounts, type TwinSectionProps } from "./twin-detail-sections";
 import { TwinOverview, type TwinPanel } from "./twin-overview";
@@ -26,6 +27,7 @@ export type TwinVerificationStageProps = {
   onProceed: () => void;
   job?: Job | null;
   stacked?: boolean;
+  progressTarget?: HTMLSpanElement | null;
   findingFocus?: { id: string; sequence: number };
 };
 
@@ -49,7 +51,7 @@ function activeJob(job: Job | null | undefined, deal: DealDetail) {
   return Boolean((job && statuses.has(job.status)) || deal.active_jobs.some(item => statuses.has(item.status)));
 }
 
-export function TwinVerificationStage({ deal, state, sectionProps, selected, onSelect, onAskAgent, onProceed, job = null, stacked, findingFocus }: TwinVerificationStageProps) {
+export function TwinVerificationStage({ deal, state, sectionProps, selected, onSelect, onAskAgent, onProceed, job = null, stacked, progressTarget, findingFocus }: TwinVerificationStageProps) {
   const panelRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const panelHeadingId = useId();
@@ -87,21 +89,21 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
   const total = useMemo(() => {
     const requirements = deal.requirements.filter(requirement => requirement.applicability !== "not_applicable" &&
       !["rejected", "retired", "superseded"].includes(requirement.review_status)).length;
-    const risks = getAssessmentGroups(deal, data?.packet, "risks").all.filter(row => row.display.state !== "not_applicable" && row.display.state !== "reference").length;
-    const compliance = getAssessmentGroups(deal, data?.packet, "compliance").all.filter(row => row.display.state !== "not_applicable" && row.display.state !== "reference").length;
-    return requirements + risks + compliance;
+    const assessments = (["risks", "compliance"] as const).flatMap(kind => getAssessmentGroups(deal, data?.packet, kind).all);
+    return requirements + assessments.filter(row => !["not_applicable", "reference"].includes(row.display.state)).length;
   }, [deal, data?.packet]);
   const pending = counts.pendingRequirements + counts.pendingRisks + counts.pendingCompliance;
-  const checked = Math.max(0, total - pending);
+  const denominator = Math.max(total, pending);
+  const checked = denominator - pending;
   const hasActiveJob = activeJob(job, deal);
   const hasPermission = deal.status === "active" && sectionProps.capabilities.includes("deal_write") && deal.allowed_commands.includes("edit");
   const blocked = !data || !hasPermission || hasActiveJob || Boolean(data.blockers.length || data.screening_hold);
-  const totalForProgress = Math.max(total, checked + pending, 1);
+  const canViewQuote = signed && Boolean(data && !data.blockers.length && !data.screening_hold) && !hasActiveJob;
   const pendingForPanel = activePanel === "requirements" ? counts.pendingRequirements : activePanel === "risks" ? counts.pendingRisks : activePanel === "compliance" ? counts.pendingCompliance : 0;
   const panelStatus = activePanel === "evidence" ? `${counts.sources} 个来源` : pendingForPanel > 0 ? `${pendingForPanel} 项待处理` : activePanel === "requirements" ? "已满足" : activePanel === "risks" ? "未见异常" : "已核对";
 
   async function verify() {
-    if (signed && !data?.blockers.length && !hasActiveJob) { onProceed(); return; }
+    if (canViewQuote) { onProceed(); return; }
     if (blocked || busy || !data) return;
     setBusy(true);
     setError("");
@@ -116,11 +118,30 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
     }
   }
 
+  const readyAction = (!blocked || canViewQuote) && <div className={stacked ? styles.orbitAction : styles.verificationFooter}>
+    <button type="button" className={`product-button ${handoverStyles.handover}`}
+      disabled={busy} onClick={() => void verify()}>
+      {busy ? "正在确认…" : canViewQuote ? "核验已确认 · 查看报价" : "确认核验，进入报价"}
+    </button>
+    {error && <p className={styles.muted} role="alert">{error}</p>}
+  </div>;
+
+  const progressComplete = Boolean(data && checked === denominator && !data.blockers.length && !data.screening_hold && !hasActiveJob);
   return <>
+    {progressTarget && denominator > 0 && createPortal(
+      <span className={styles.stageProgress} data-complete={progressComplete || undefined} role="progressbar" aria-label="核验进度"
+        aria-valuemin={0} aria-valuemax={denominator} aria-valuenow={checked} aria-valuetext={`${checked}/${denominator} 已解决`}>
+        <svg viewBox="0 0 40 40" aria-hidden="true">
+          <circle cx="20" cy="20" r="17" />
+          <circle cx="20" cy="20" r="17" pathLength="100" strokeDasharray={`${100 * checked / denominator} 100`} />
+        </svg>
+        <span aria-hidden="true">{checked}/{denominator}</span>
+      </span>, progressTarget)}
     <div className={styles.orbitWorkspace}>
       <TwinOverview
         showTooltips={false}
         stacked={stacked}
+        graphFooter={stacked ? readyAction : undefined}
         deal={deal}
         selected={activePanel}
         counts={counts}
@@ -135,13 +156,6 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
         </div>
       </TwinOverview>
     </div>
-    <footer className={styles.verificationFooter}>
-      <button type="button" className={blocked ? styles.verificationButton : `product-button ${handoverStyles.handover} ${styles.verificationReady}`} data-confirmed={!blocked && data?.record.quotation_verified ? true : undefined}
-        disabled={busy || (blocked && !(signed && !data?.blockers.length && !hasActiveJob))} title={blocked ? "完成服务器返回的待处理事项并等待后台任务结束，再确认本商机的要求与证据已核对。" : "确认要求与证据已核对，可以准备对外报价。"} onClick={() => void verify()}>
-        {blocked ? <span className={styles.verificationProgress} role="progressbar" aria-label="核验进度" aria-valuemin={0} aria-valuemax={totalForProgress} aria-valuenow={checked} aria-valuetext={`${checked}/${totalForProgress} 已解决`}><svg viewBox="0 0 36 36" aria-hidden="true"><circle className={styles.verificationTrack} cx="18" cy="18" r="15" /><circle className={styles.verificationFill} cx="18" cy="18" r="15" pathLength="100" strokeDasharray={`${Math.min(100, checked / totalForProgress * 100)} 100`} /></svg><span aria-hidden="true">{checked}/{totalForProgress}</span></span> : null}
-        <span className={styles.verificationLabel}>{busy ? "正在确认…" : signed && !data?.blockers.length && !hasActiveJob ? "核验已确认 · 查看报价" : blocked && hasActiveJob ? "等待评估完成" : blocked && !hasPermission ? "等待核验权限" : blocked ? "完成待处理事项后确认" : "确认核验，进入报价"}</span>
-      </button>
-      {error ? <p className={styles.muted} role="alert">{error}</p> : null}
-    </footer>
+    {!stacked && readyAction}
   </>;
 }
