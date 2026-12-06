@@ -249,6 +249,7 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
   delivery.record.inputs = null; delivery.record.disruption = null; order.assignment = null;
   let writes = 0;
   let previews = 0;
+  let savedStart: string | undefined;
   const alternate = { label: "共享验收台", start: at(3, "11:30"), end: at(3, "13:30") };
   const assignment = {
     slot: alternate, test_end: alternate.end, freight: { ...freight, cutoff: at(3, "14:00") },
@@ -256,15 +257,41 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
   };
   await page.route("**/delivery/preview", route => {
     previews += 1;
+    const body = route.request().postDataJSON() as Schemas["DeliveryPlanEdit"];
+    const day = body.inspection_day ?? "2026-12-03";
+    const selected = body.inspection_start ? {
+      ...assignment,
+      slot: { ...alternate, start: body.inspection_start, end: at(3, "13:45") },
+      test_end: at(3, "13:45"),
+    } : assignment;
     return route.fulfill({ json: {
       slots: [original],
-      orders: [{ ...order, assignment }],
+      orders: [{ ...order, assignment: selected }],
       working_hours: { gap_minutes: 30 },
       initial_inspection_conflict: { requested: original, occupied: original, occupied_by: "Le Havre" },
+      inspection_day: day,
+      inspection_days: [
+        { day: "2026-12-02", unavailable_reason: "not_ready", ranges: day === "2026-12-02"
+          ? [{ first: at(2, "00:00"), last: at(2, "23:59"), reasons: ["not_ready"] }] : [] },
+        { day: "2026-12-03", ranges: [
+          { first: at(3, "09:00"), last: at(3, "10:59"), reasons: ["occupied"] },
+          { first: at(3, "11:00"), last: at(3, "11:29"), reasons: ["bench_gap"] },
+          { first: at(3, "11:30"), last: at(3, "12:00") },
+          { first: at(3, "12:01"), last: at(3, "13:59"), reasons: ["buyer_window", "freight_cutoff"] },
+        ] },
+        { day: "2026-12-04", unavailable_reason: "buyer_window", ranges: [] },
+      ],
     } });
   });
   await page.route(url => url.pathname === `/api/v1/deals/${dealId}/delivery`, route => {
-    if (route.request().method() === "PUT") { writes += 1; delivery.record.inputs = route.request().postDataJSON().inputs; delivery.revision += 1; order.assignment = assignment; }
+    if (route.request().method() === "PUT") {
+      writes += 1;
+      const body = route.request().postDataJSON();
+      savedStart = body.inspection_start;
+      delivery.record.inputs = body.inputs;
+      delivery.revision += 1;
+      order.assignment = assignment;
+    }
     return route.fulfill({ json: delivery });
   });
   await page.goto(`/twins/${dealId}?view=delivery`);
@@ -277,13 +304,22 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
   const calendar = proposal.getByRole("region", { name: "验收日历" });
   await expect(calendar.getByText("原拟验收 · 已占用", { exact: true }).locator("..")).toContainText("09:00–11:00");
   await expect(calendar.getByText("原拟验收 · 已占用", { exact: true }).locator("..")).toContainText("Le Havre");
-  await expect(calendar).toContainText("建议验收");
-  await expect(calendar.getByRole("group", { name: "验收时段" }).getByRole("region")).toHaveCount(7);
+  await expect(calendar).toContainText("验收台间隔不足");
+  await expect(calendar).toContainText("无法赶上截货");
+  await expect(calendar.getByRole("button", { name: /12\/04.*超出买方可验收时段/ })).toBeVisible();
+  await expect.poll(() => calendar.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await expect(timeline).toContainText("11:30");
   await expect(page.getByRole("button", { name: "确认安排", exact: true })).toBeEnabled();
-  expect(previews).toBe(1); expect(writes).toBe(0);
+  expect(previews).toBe(1);
+  await calendar.getByRole("button", { name: /12\/02.*备货未就绪/ }).click();
+  await expect(calendar.getByRole("group", { name: "验收时段" })).toContainText("00:00–23:59");
+  await calendar.getByRole("button", { name: /12\/03.*有可选时段/ }).click();
+  await calendar.getByRole("combobox", { name: /可选开始时间/ }).selectOption({ label: "11:45–13:45" });
+  await expect(timeline).toContainText("11:45");
+  expect(writes).toBe(0);
   await page.getByRole("button", { name: "确认安排", exact: true }).click();
   await expect.poll(() => writes).toBe(1);
+  expect(savedStart).toBe(new Date(at(3, "11:45")).toISOString());
 });
 
 test("failed attempts stay in history and receipt confirmation gates optional-document completion", async ({ page }) => {

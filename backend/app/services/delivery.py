@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from itertools import islice
+from itertools import groupby, islice
 from typing import Any, Annotated, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -558,6 +558,24 @@ class InitialInspectionConflict(StrictModel):
     occupied_by: str
 
 
+class InspectionStartRange(StrictModel):
+    first: AwareDatetime
+    last: AwareDatetime
+    reasons: list[str] = Field(default_factory=list)
+
+
+class InspectionBooking(StrictModel):
+    slot: TestSlot
+    title: str
+
+
+class InspectionDay(StrictModel):
+    day: date
+    ranges: list[InspectionStartRange]
+    bookings: list[InspectionBooking] = Field(default_factory=list)
+    unavailable_reason: str | None = None
+
+
 class SharedSchedule(StrictModel):
     slots: list[TestSlot]
     orders: list[ScheduledOrder]
@@ -566,6 +584,8 @@ class SharedSchedule(StrictModel):
     unavailable_days: list[date] = Field(default_factory=list)
     available_slots: list[TestSlot] | None = None
     initial_inspection_conflict: InitialInspectionConflict | None = None
+    inspection_days: list[InspectionDay] = Field(default_factory=list)
+    inspection_day: date | None = None
 
 
 def record_for(deal: Deal) -> DeliveryRecord:
@@ -1907,23 +1927,122 @@ def initial_inspection_conflict(
     return None
 
 
+def _inspection_bookings(existing: SharedSchedule, key: tuple[UUID, int | None]) -> list[InspectionBooking]:
+    return [
+        InspectionBooking(slot=slot, title=order.title)
+        for order in existing.orders if order.key != key
+        and (slot := order.assignment.slot if order.assignment else fixed_slot(order))
+    ]
+
+
+def inspection_start_reasons(
+    order: ScheduledOrder, start: datetime, existing: SharedSchedule, bookings: list[InspectionBooking],
+) -> tuple[str, ...]:
+    inputs = order.record.inputs
+    if inputs is None:
+        return ("missing_inputs",)
+    if start < (order.record.automatic_from or utc_now()):
+        return ("past",)
+    if start < inputs.ready_at:
+        return ("not_ready",)
+    end = start + timedelta(minutes=inputs.test_minutes)
+    if inputs.buyer_available_from and start < inputs.buyer_available_from:
+        return ("buyer_window",)
+    if inputs.buyer_available_until and start >= inputs.buyer_available_until:
+        return ("buyer_window",)
+    hours = existing.working_hours
+    if start.astimezone(ZoneInfo(hours.timezone)).date() in existing.unavailable_days:
+        return ("bench_closed",)
+    slot = TestSlot(label="共享验收台", start=start, end=end)
+    reasons = []
+    if issue := slot_issue(inputs, slot, hours):
+        reasons.append(issue)
+    gap = timedelta(minutes=hours.gap_minutes)
+    if any(_overlaps(slot, booking.slot) for booking in bookings):
+        reasons.append("occupied")
+    elif any(_overlaps(slot, booking.slot, gap) for booking in bookings):
+        reasons.append("bench_gap")
+    if not freight_after(inputs, end):
+        reasons.append("freight_cutoff")
+    return tuple(reasons)
+
+
+def _inspection_days(
+    order: ScheduledOrder, day: date, existing: SharedSchedule, bookings: list[InspectionBooking],
+) -> list[InspectionDay]:
+    zone = ZoneInfo("Asia/Shanghai")
+    minute = timedelta(minutes=1)
+    result = []
+    for offset in (-1, 0, 1):
+        start_day = day + timedelta(days=offset)
+        start = datetime.combine(start_day, time(), zone)
+        end = start + timedelta(days=1)
+        ranges = []
+        for reasons, times in groupby(
+            (start + index * minute for index in range(1440)),
+            key=lambda at: inspection_start_reasons(order, at, existing, bookings),
+        ):
+            first = next(times)
+            last = max(times, default=first)
+            ranges.append(InspectionStartRange(first=first, last=last, reasons=list(reasons)))
+        reference = start.replace(hour=12)
+        inputs = order.record.inputs
+        if inputs:
+            reference = max(reference, inputs.ready_at, inputs.buyer_available_from or start)
+            if inputs.buyer_available_until and inputs.buyer_available_until > start:
+                reference = min(reference, inputs.buyer_available_until - minute)
+        reference = max(start, min(reference, end - minute)).replace(second=0, microsecond=0)
+        primary = next((span.reasons[0] for span in ranges
+                        if span.first <= reference <= span.last and span.reasons), None)
+        result.append(InspectionDay(
+            day=start_day, ranges=ranges if offset == 0 else [],
+            bookings=[booking for booking in bookings if booking.slot.start < end and start < booking.slot.end]
+            if offset == 0 else [],
+            unavailable_reason=primary if all(span.reasons for span in ranges) else None,
+        ))
+    return result
+
+
 def propose_delivery_schedule(
     db: Session, workspace: Workspace | ScheduleWorkspace, deal_id: UUID, record: DeliveryRecord,
     release_number: int | None, *, before: SharedSchedule | None = None,
+    inspection_day: date | None = None, inspection_start: datetime | None = None,
+    include_inspection_days: bool = False,
 ) -> SharedSchedule:
+    plan = release_plan(record, release_number)
     proposed = schedule(db, workspace, override=(deal_id, record))
     key = (deal_id, release_number)
-    if release_plan(record, release_number).last_assignment is not None:
-        return proposed
     before = before or schedule(db, workspace)
-    if any(order.key == key and order.assignment for order in before.orders):
+    initial = plan.last_assignment is None and not any(order.key == key and order.assignment for order in before.orders)
+    if not initial:
+        if inspection_start is not None:
+            raise APIError(409, "inspection_slot_changed", "验收安排已经确认，请刷新查看。")
         return proposed
     conflict = initial_inspection_conflict(proposed, deal_id, release_number, existing=before)
-    if conflict:
-        reserved = {order.key: order.assignment for order in before.orders
-                    if order.key != key and order.assignment}
+    order = next((item for item in proposed.orders if item.key == key), None)
+    if not order or not plan.inputs:
+        return proposed
+    bookings = _inspection_bookings(before, key)
+    if inspection_start is not None:
+        if (inspection_start.second or inspection_start.microsecond
+                or inspection_start_reasons(order, inspection_start, before, bookings)):
+            raise APIError(409, "inspection_slot_changed", "此验收时段已不可用，请重新预览。")
+        plan.initial_booking = TestSlot(label="共享验收台", start=inspection_start,
+                                        end=inspection_start + timedelta(minutes=plan.inputs.test_minutes))
+    if conflict or inspection_start is not None:
+        reserved = {item.key: item.assignment for item in before.orders if item.key != key and item.assignment}
         proposed = schedule(db, workspace, override=(deal_id, record), reserved_assignments=reserved)
         proposed.initial_inspection_conflict = conflict
+    if include_inspection_days:
+        selected = next((item.assignment for item in proposed.orders if item.key == key), None)
+        anchor = (conflict.requested.start if conflict else
+                  selected.slot.start if selected else plan.inputs.buyer_available_from or plan.inputs.ready_at)
+        day = inspection_day or anchor.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        if not date(2000, 1, 2) <= day <= date(9999, 12, 29):
+            raise APIError(422, "inspection_day_out_of_range", "请选择有效的验收日期。")
+        calendar = _inspection_days(order, day, before, bookings)
+        proposed.inspection_day = day
+        proposed.inspection_days = calendar
     return proposed
 
 

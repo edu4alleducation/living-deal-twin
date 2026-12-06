@@ -8,6 +8,7 @@ import { Button, Icon } from "./ui";
 import { InspectionScheduleDrawer } from "./inspection-schedule-drawer";
 import { ScheduleImpact, useDeliveryPlanSave } from "./delivery-plan-save";
 import { SharedBenchCalendar, useDeliveryCase } from "./delivery-workspace";
+import { InspectionDayCalendar } from "./inspection-day-calendar";
 import { issuedShipmentMatches, TwinDeliveryPreparation } from "./twin-delivery-preparation";
 import { DeliveryActionSources, type DeliveryResearchTopic } from "./delivery-action-sources";
 import { DeliveryReceiptPicker } from "./twin-stage-delivery-receipt-picker";
@@ -421,6 +422,7 @@ export function TwinDeliveryStage({
   const [selectedRelease, setSelectedRelease] = useState<number | undefined>(initialRelease);
   const [drafts, setDrafts] = useState<Record<string, PlanValues>>({});
   const [previewPlan, setPreviewPlan] = useState<PlanPreview | null>(null);
+  const [calendarPreview, setCalendarPreview] = useState<{ base: PlanPreview; plan: PlanPreview; busy?: boolean }>();
   const [adjustingConditions, setAdjustingConditions] = useState(false);
   const [automaticPreview, setAutomaticPreview] = useState<{ request: string; plan?: PlanPreview; error?: string }>();
   const [previewAttempt, setPreviewAttempt] = useState(0);
@@ -503,7 +505,10 @@ export function TwinDeliveryStage({
     ? JSON.stringify({ ...prepared.body, preview_at: undefined }) : "";
   const currentPreview = previewRequest && automaticPreview?.request === previewRequest ? automaticPreview : undefined;
   const automaticPreviewBusy = Boolean(previewRequest && !currentPreview);
-  const visiblePreview = inDrawer ? currentPreview?.plan : previewPlan;
+  const basePreview = inDrawer ? currentPreview?.plan : previewPlan;
+  const calendarState = basePreview && calendarPreview?.base === basePreview ? calendarPreview : undefined;
+  const visiblePreview = calendarState?.plan ?? basePreview;
+  const calendarBusy = Boolean(calendarState?.busy);
   const previewOrder = visiblePreview?.order ?? null;
   const previewAssignment = previewOrder?.assignment ?? null;
   const assignment = currentOrder?.assignment ?? (completed ? currentPlan?.last_assignment : null) ?? null;
@@ -641,9 +646,29 @@ export function TwinDeliveryStage({
     }
   }
 
+  async function previewInspection(day: string, start?: string) {
+    if (!basePreview || !visiblePreview || calendarBusy || planningBusy) return;
+    setSaveError("");
+    setCalendarPreview({ base: basePreview, plan: visiblePreview, busy: true });
+    const body = { ...visiblePreview.body, inspection_day: day,
+      inspection_start: start ?? visiblePreview.body.inspection_start };
+    try {
+      const proposed = await productApi.previewDelivery(deal.id, body);
+      setCalendarPreview({ base: basePreview, plan: {
+        body, schedule: proposed, order: orderForRelease(proposed, deal.id, activeRelease),
+      } });
+    } catch (reason) {
+      setCalendarPreview({ base: basePreview, plan: visiblePreview });
+      setSaveError(reason instanceof ApiError ? reason.message : "暂时无法更新验收预览，请重试。");
+    }
+  }
+
   function confirmPlan() {
-    if (!visiblePreview?.order?.assignment) return;
-    void savePlan(visiblePreview.body);
+    if (!visiblePreview?.order?.assignment || calendarBusy) return;
+    const body = visiblePreview.body;
+    const inspectionStart = visiblePreview.schedule.inspection_days?.length
+      ? visiblePreview.order.assignment.slot.start : body.inspection_start;
+    void savePlan({ ...body, inspection_day: undefined, inspection_start: inspectionStart });
   }
 
   function confirmImpact() {
@@ -896,8 +921,7 @@ export function TwinDeliveryStage({
   function renderPlanning() {
     const activeFreight = savedInputs?.freight ?? [];
     const proposalAssignment = previewAssignment;
-    const conflict = visiblePreview?.schedule.initial_inspection_conflict;
-    const gap = visiblePreview?.schedule.working_hours?.gap_minutes;
+
     const proposalError = currentPreview?.error || (visiblePreview && !proposalAssignment ? "请调整验收窗口、运输时长或买方期限。" : "");
     const showConditions = !inDrawer || adjustingConditions || (!prepared?.body && editable);
     const arrival = proposalAssignment?.freight.arrival;
@@ -946,16 +970,18 @@ export function TwinDeliveryStage({
           {proposalAssignment && <p className={styles.arrivalMargin} data-late={margin < 0 || undefined}>
             到货期限 {displayTime(values.dueAt)} · {marginLabel(margin)}
           </p>}
-          {conflict && visiblePreview ? <>
-            {gap !== undefined && <p className={styles.calendarGap}>验收台间隔 {gap} 分钟</p>}
-            <SharedBenchCalendar schedule={visiblePreview.schedule} dealId={deal.id} releaseNumber={activeRelease} planning />
-          </> : null}
+          {visiblePreview && <InspectionDayCalendar schedule={visiblePreview.schedule} assignment={proposalAssignment}
+            duration={visiblePreview.body.inputs.test_minutes} busy={calendarBusy || planningBusy || !editable || Boolean(planSave.pending)}
+            onDay={day => void previewInspection(day)}
+            onStart={start => { if (visiblePreview.schedule.inspection_day) void previewInspection(visiblePreview.schedule.inspection_day, start); }} />}
+          {calendarBusy && <p role="status" className={styles.calendarGap}>正在更新验收安排…</p>}
+          {!inDrawer && saveError && <p className={styles.inlineError} role="alert">{saveError}</p>}
           {proposalAssignment ? null : proposalError ? <div className={styles.emptyProposal} data-error="true"><Icon name="warning" size={24} /><strong>{currentPreview?.error ? "未能生成交付安排" : "暂无可用的交付安排"}</strong><p>{proposalError}</p></div>
             : <div className={styles.emptyProposal} role="status"><Icon name="calendar" size={24} /><strong>{automaticPreviewBusy ? "正在计算交付安排…" : hasSavedInputs ? "当前安排尚未生成" : "填写时间后预览安排"}</strong></div>}
           {inDrawer && saveError && <p className={styles.inlineError} role="alert">{saveError}</p>}
           {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
         </div>
-        {!inDrawer && <footer className={styles.formActions}><Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button></footer>}
+        {!inDrawer && <footer className={styles.formActions}><Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy || calendarBusy} onClick={confirmPlan}>确认安排</Button></footer>}
       </section>}
     </div>;
   }
@@ -1139,7 +1165,7 @@ export function TwinDeliveryStage({
         setPreviewAttempt(count => count + 1);
         state.retry();
       }}>重试预览</Button>}
-      {previewAssignment && !planSave.pending && <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy}
+      {previewAssignment && !planSave.pending && <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy || calendarBusy}
         onClick={confirmPlan}>确认交付安排</Button>}
   </>;
 

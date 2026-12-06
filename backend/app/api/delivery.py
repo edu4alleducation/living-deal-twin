@@ -158,6 +158,8 @@ class DeliveryPlanEdit(RevisionRequest):
     release_number: int | None = Field(default=None, ge=1, le=100)
     impact_token: str | None = Field(default=None, min_length=64, max_length=64)
     preview_at: AwareDatetime | None = None
+    inspection_day: date | None = None
+    inspection_start: AwareDatetime | None = None
 
 
 # Keep the name used by the delivery planner while preserving the existing
@@ -671,7 +673,10 @@ def preview_delivery(
     proposed_at = body.preview_at if body.preview_at and now - timedelta(minutes=10) <= body.preview_at <= now else now
     plan.inputs = body.inputs
     plan.automatic_from = plan.automatic_from or proposed_at
-    return delivery.propose_delivery_schedule(db, workspace, case.id, record, body.release_number)
+    return delivery.propose_delivery_schedule(
+        db, workspace, case.id, record, body.release_number, inspection_day=body.inspection_day,
+        inspection_start=body.inspection_start, include_inspection_days=True,
+    )
 
 
 @router.put("/deals/{deal_id}/delivery", response_model=delivery.DeliveryCase)
@@ -697,7 +702,7 @@ def update_delivery(
             raise APIError(409, "delivery_checks_pending", "请先完成待处理的核验事项，再安排验收。", {
                 "items": pending,
             })
-    if plan.inputs == body.inputs and plan.automatic_from is not None:
+    if plan.inputs == body.inputs and plan.automatic_from is not None and body.inspection_start is None:
         return delivery.case_view(db, case)
     before = delivery.schedule(db, workspace)
     now = utc_now()
@@ -714,10 +719,11 @@ def update_delivery(
     record.latest_update = receipt
     proposed = delivery.propose_delivery_schedule(
         db, workspace, case.id, record, body.release_number, before=before,
+        inspection_start=body.inspection_start,
     )
     current_order = next((item for item in proposed.orders if item.key == (case.id, body.release_number)), None)
     assignment = current_order.assignment if current_order else None
-    if proposed.initial_inspection_conflict:
+    if proposed.initial_inspection_conflict or body.inspection_start is not None:
         if not assignment:
             raise APIError(409, "initial_inspection_conflict", "暂无可用验收时段，请调整条件后重新预览。")
         plan.initial_booking = assignment.slot

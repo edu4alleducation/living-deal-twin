@@ -3824,6 +3824,30 @@
           "inputs": {
             "$ref": "#/components/schemas/DeliveryInputs"
           },
+          "inspection_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspection Day"
+          },
+          "inspection_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspection Start"
+          },
           "preview_at": {
             "anyOf": [
               {
@@ -6310,6 +6334,24 @@
         "title": "InitialInspectionConflict",
         "type": "object"
       },
+      "InspectionBooking": {
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "$ref": "#/components/schemas/TestSlot"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "title"
+        ],
+        "title": "InspectionBooking",
+        "type": "object"
+      },
       "InspectionChecklist": {
         "additionalProperties": false,
         "properties": {
@@ -6328,6 +6370,47 @@
           }
         },
         "title": "InspectionChecklist",
+        "type": "object"
+      },
+      "InspectionDay": {
+        "additionalProperties": false,
+        "properties": {
+          "bookings": {
+            "items": {
+              "$ref": "#/components/schemas/InspectionBooking"
+            },
+            "title": "Bookings",
+            "type": "array"
+          },
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "ranges": {
+            "items": {
+              "$ref": "#/components/schemas/InspectionStartRange"
+            },
+            "title": "Ranges",
+            "type": "array"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
+          }
+        },
+        "required": [
+          "day",
+          "ranges"
+        ],
+        "title": "InspectionDay",
         "type": "object"
       },
       "InspectionItem": {
@@ -6417,6 +6500,34 @@
           "checklist"
         ],
         "title": "InspectionPreparationEdit",
+        "type": "object"
+      },
+      "InspectionStartRange": {
+        "additionalProperties": false,
+        "properties": {
+          "first": {
+            "format": "date-time",
+            "title": "First",
+            "type": "string"
+          },
+          "last": {
+            "format": "date-time",
+            "title": "Last",
+            "type": "string"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "first",
+          "last"
+        ],
+        "title": "InspectionStartRange",
         "type": "object"
       },
       "InvestigationList": {
@@ -10655,6 +10766,25 @@
                 "type": "null"
               }
             ]
+          },
+          "inspection_day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inspection Day"
+          },
+          "inspection_days": {
+            "items": {
+              "$ref": "#/components/schemas/InspectionDay"
+            },
+            "title": "Inspection Days",
+            "type": "array"
           },
           "orders": {
             "items": {

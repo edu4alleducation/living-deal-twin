@@ -133,11 +133,30 @@ def test_first_booking_keeps_existing_order_and_suggests_later_slot(webhooks, mo
     assert datetime.fromisoformat(proposed["slot"]["start"]) == at(30, 15)
     assert datetime.fromisoformat(proposed["slot"]["end"]) == at(30, 17)
     assert datetime.fromisoformat(proposed["freight"]["arrival"]) == at(31, 18, 30)
-    saved = client.put(ROUTE, json=body)
+    previous, current, following = preview.json()["inspection_days"]
+    assert previous["unavailable_reason"] == "not_ready"
+    assert following["unavailable_reason"] == "buyer_window"
+    valid = [span for span in current["ranges"] if not span["reasons"]]
+    assert len(valid) == 1
+    assert datetime.fromisoformat(valid[0]["first"]) == at(30, 15)
+    assert datetime.fromisoformat(valid[0]["last"]) == at(30, 15, 30)
+    assert any("occupied" in span["reasons"] for span in current["ranges"])
+    assert any("bench_gap" in span["reasons"] for span in current["ranges"])
+    for blocked in (at(30, 13), at(30, 16)):
+        blocked_body = {**body, "inspection_start": blocked.isoformat()}
+        assert client.post(f"{ROUTE}/preview", json=blocked_body).status_code == 409
+        assert client.put(ROUTE, json=blocked_body).json()["error"]["code"] == "inspection_slot_changed"
+
+    chosen = {**body, "inspection_start": at(30, 15, 15).isoformat()}
+    selected = client.post(f"{ROUTE}/preview", json=chosen)
+    assert selected.status_code == 200, selected.text
+    choice = assignment(selected, deal_id)
+    assert datetime.fromisoformat(choice["slot"]["start"]) == at(30, 15, 15)
+    saved = client.put(ROUTE, json=chosen)
     assert saved.status_code == 200, saved.text
     after = client.get("/api/v1/delivery/schedule")
     assert assignment(after, other_id) == old
-    assert assignment(after, deal_id) == proposed
+    assert assignment(after, deal_id) == choice
 
 
 def test_shared_bench_schedules_two_releases_and_keeps_a_confirmed_window_on_closure(webhooks, monkeypatch):

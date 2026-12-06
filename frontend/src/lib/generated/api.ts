@@ -3518,6 +3518,10 @@ export interface components {
             /** Impact Token */
             impact_token?: string | null;
             inputs: components["schemas"]["DeliveryInputs"];
+            /** Inspection Day */
+            inspection_day?: string | null;
+            /** Inspection Start */
+            inspection_start?: string | null;
             /** Preview At */
             preview_at?: string | null;
             /** Release Number */
@@ -4372,6 +4376,12 @@ export interface components {
             occupied_by: string;
             requested: components["schemas"]["TestSlot"];
         };
+        /** InspectionBooking */
+        InspectionBooking: {
+            slot: components["schemas"]["TestSlot"];
+            /** Title */
+            title: string;
+        };
         /** InspectionChecklist */
         InspectionChecklist: {
             /** Items */
@@ -4381,6 +4391,20 @@ export interface components {
              * @default false
              */
             reviewed: boolean;
+        };
+        /** InspectionDay */
+        InspectionDay: {
+            /** Bookings */
+            bookings?: components["schemas"]["InspectionBooking"][];
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Ranges */
+            ranges: components["schemas"]["InspectionStartRange"][];
+            /** Unavailable Reason */
+            unavailable_reason?: string | null;
         };
         /** InspectionItem */
         InspectionItem: {
@@ -4409,6 +4433,21 @@ export interface components {
             checklist: components["schemas"]["InspectionChecklist"];
             /** Release Number */
             release_number?: number | null;
+        };
+        /** InspectionStartRange */
+        InspectionStartRange: {
+            /**
+             * First
+             * Format: date-time
+             */
+            first: string;
+            /**
+             * Last
+             * Format: date-time
+             */
+            last: string;
+            /** Reasons */
+            reasons?: string[];
         };
         /** InvestigationList */
         InvestigationList: {
@@ -5795,6 +5834,10 @@ export interface components {
             /** Available Slots */
             available_slots?: components["schemas"]["TestSlot"][] | null;
             initial_inspection_conflict?: components["schemas"]["InitialInspectionConflict"] | null;
+            /** Inspection Day */
+            inspection_day?: string | null;
+            /** Inspection Days */
+            inspection_days?: components["schemas"]["InspectionDay"][];
             /** Orders */
             orders: components["schemas"]["ScheduledOrder"][];
             /** Slots */
