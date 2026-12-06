@@ -24,7 +24,7 @@ export function DeliveryAssistant({ dealId, onUpdate, onChoose }: {
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const refresh = useRef(onUpdate);
-  refresh.current = onUpdate;
+  useEffect(() => { refresh.current = onUpdate; }, [onUpdate]);
 
   useEffect(() => {
     if (!opened) return;
