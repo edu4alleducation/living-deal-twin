@@ -125,14 +125,14 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   const matches = (row: DealRow) => !search || [
     row.title, tasks?.dealSearchTerms.get(row.id),
   ].filter(Boolean).join(" ").toLocaleLowerCase().includes(search);
-  const actionable = attention.flatMap(item => {
+  const otherActions = attention.flatMap(item => {
     const row = dealRows.get(item.id);
-    return row && !row.closed && !item.waiting ? [row] : [];
+    return row && !row.closed && !item.waiting && !isDelivery(row) ? [row] : [];
   });
-  const otherActions = actionable.filter(row => !isDelivery(row));
+  const deliveryRows = [...dealRows.values()].filter(isDelivery);
   const matchingActions = otherActions.filter(matches);
   const visibleDeals = [...dealRows.values()].filter(matches);
-  const delivery = visibleDeals.filter(isDelivery)
+  const delivery = deliveryRows.filter(matches)
     .sort((a, b) => Number(a.attention?.waiting ?? true) - Number(b.attention?.waiting ?? true));
   const waiting = visibleDeals.filter(row => !row.closed && !isDelivery(row) && (row.attention?.waiting ?? true));
   const closed = visibleDeals.filter(row => row.closed);
@@ -210,9 +210,10 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     <header className={styles.toolbar} aria-label="首页对话工具栏">
       <div ref={setNewChatControl} />
       <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
-        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-pending-count">
+        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-pending-count home-delivery-count">
         <Icon name="message" size={17} />对话
-        <span id="home-pending-count" data-pending={actionable.length > 0} aria-label={`${actionable.length} 项需处理`}>{actionable.length}</span>
+        <span id="home-pending-count" data-pending={otherActions.length > 0} aria-label={`${otherActions.length} 项需处理`}>{otherActions.length}</span>
+        <span id="home-delivery-count" data-delivery={deliveryRows.length > 0} aria-label={`${deliveryRows.length} 项需交付`}>{deliveryRows.length}</span>
       </button>
     </header>
     <div className={styles.stage}>

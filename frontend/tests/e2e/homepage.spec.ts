@@ -68,7 +68,14 @@ test('future delivery waits with a stage badge and completed deals are closed', 
     }] });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '对话', exact: true }).click();
+  const toggle = page.getByRole('button', { name: '对话', exact: true });
+  const pendingCount = toggle.locator('#home-pending-count');
+  const deliveryCount = toggle.locator('#home-delivery-count');
+  await expect(deliveryCount).toHaveText('1');
+  await expect(deliveryCount).toHaveCSS('color', 'rgb(165, 222, 194)');
+  await expect(pendingCount).toHaveCSS('color', 'rgb(247, 206, 120)');
+  const expectedPending = await pendingCount.innerText();
+  await toggle.click();
   const calendar = page.getByRole('dialog', { name: '待办与对话' });
   await expect(calendar).toContainText('13:00—15:00');
   await expect(calendar).toContainText('17:00');
@@ -78,6 +85,8 @@ test('future delivery waits with a stage badge and completed deals are closed', 
   const deliveryRow = delivery.locator('..').getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ });
   await expect(deliveryRow).toHaveCount(1);
   await expect(deliveryRow.getByText('交付', { exact: true })).toHaveCSS('color', 'rgb(165, 222, 194)');
+  await expect(calendar.getByRole('heading', { name: /^需交付/ })).toHaveText('需交付 1');
+  await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveText(`需处理 ${expectedPending}`);
   await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveCSS('color', 'rgb(237, 244, 255)');
   await expect(calendar.getByRole('button', { name: /展开对话栏|缩小对话栏/ })).toHaveCount(0);
   await expect(calendar.getByText(/^已处理/)).toHaveCount(0);
