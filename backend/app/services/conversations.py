@@ -7,6 +7,7 @@ from app.api.routes import _get_deal
 from app.auth import Identity
 from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Deal, Workspace, utc_now
+from app.db.workspace_read_settings import settings_for_reads
 from app.errors import APIError
 from app.integrations.zhida import fallback_chat_title
 
@@ -167,8 +168,10 @@ def mascot_slots(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> dict[
     """Reserve stable colors in creation order, including for deals that have no chat yet."""
     if not deal_ids:
         return {}
+    dialect_name = db.get_bind().dialect.name
     registry = db.scalar(
-        select(Workspace.setup["deal_mascots"]).where(Workspace.id == workspace_id)
+        select(settings_for_reads(Workspace, dialect_name=dialect_name)["deal_mascots"])
+        .where(Workspace.id == workspace_id)
     ) or {}
     slots = registry.get("slots", {})
     if all(str(deal_id) in slots for deal_id in deal_ids):

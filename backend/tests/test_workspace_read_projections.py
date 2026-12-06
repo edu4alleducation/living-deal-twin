@@ -124,6 +124,10 @@ def _assert_not_full_setup_projection(statement: str) -> None:
     )
 
 
+def _assert_compact_settings_fallback(statement: str) -> None:
+    assert "COALESCE(WORKSPACES.READ_SETTINGS, WORKSPACES.SETUP)" in statement.upper()
+
+
 def test_knowledge_projects_profile_without_loading_demo_baseline() -> None:
     engine, sessions = _factory()
     try:
@@ -139,7 +143,7 @@ def test_knowledge_projects_profile_without_loading_demo_baseline() -> None:
             statement for statement in statements if "HAS_DEMO_PRODUCT" in statement.upper()
         )
         _assert_not_full_setup_projection(candidate_query)
-        assert "JSON_EXTRACT(WORKSPACES.SETUP" in candidate_query.upper()
+        _assert_compact_settings_fallback(candidate_query)
     finally:
         engine.dispose()
 
@@ -160,9 +164,10 @@ def test_delivery_schedule_projection_matches_full_workspace_and_skips_recovery(
             projection_query = next(
                 statement
                 for statement in statements
-                if "JSON_EXTRACT(WORKSPACES.SETUP" in statement.upper()
+                if "JSON_EXTRACT(COALESCE(WORKSPACES.READ_SETTINGS" in statement.upper()
             )
             _assert_not_full_setup_projection(projection_query)
+            _assert_compact_settings_fallback(projection_query)
             assert projected.model_dump(mode="json") == full.model_dump(mode="json")
 
             compact = delivery.schedule(
@@ -200,6 +205,50 @@ def test_delivery_schedule_projection_preserves_working_hours_key_presence() -> 
                 assert full.working_hours_configured is has_working_hours_key
                 assert projected.working_hours_configured is has_working_hours_key
                 assert projected.model_dump(mode="json") == full.model_dump(mode="json")
+    finally:
+        engine.dispose()
+
+
+def test_knowledge_prefers_compact_profile_over_legacy_setup() -> None:
+    engine, sessions = _factory()
+    try:
+        with sessions() as db:
+            _seed_workspace(db, with_product=True)
+            workspace = db.get(Workspace, WORKSPACE_ID)
+            assert workspace is not None
+            workspace.read_settings = {
+                "profile": {"segment": {"value": "compact"}},
+            }
+            db.commit()
+            actor = Identity(OWNER_ID, WORKSPACE_ID, "owner", "projection-owner")
+
+            view = knowledge(actor, db)
+
+        assert view.manufacturer is not None
+        assert view.manufacturer.profile_details == {"segment": {"value": "compact"}}
+    finally:
+        engine.dispose()
+
+
+def test_schedule_compact_settings_preserve_key_presence_and_nulls() -> None:
+    engine, sessions = _factory()
+    try:
+        with sessions() as db:
+            _seed_workspace(db)
+            workspace = db.get(Workspace, WORKSPACE_ID)
+            assert workspace is not None
+            workspace.read_settings = {
+                "inspection_working_hours": None,
+                "inspection_unavailable_days": None,
+            }
+            db.commit()
+
+            projected = delivery.load_schedule_workspace(db, WORKSPACE_ID)
+
+        assert projected is not None
+        assert projected.working_hours is None
+        assert projected.unavailable_days == []
+        assert projected.working_hours_configured is True
     finally:
         engine.dispose()
 

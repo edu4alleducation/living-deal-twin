@@ -674,14 +674,17 @@ class FeishuDealState(StrictModel):
 
 def connection_state(db, settings, actor):
     from app.db.models import Workspace
+    from app.db.workspace_read_settings import settings_for_reads
     from app.services.feishu_deal_links import configured
 
     ready = configured(settings, actor.workspace_id)
     connected = False
     if ready:
-        flag = Workspace.setup["feishu_connection_enabled"]
-        kind = (func.json_typeof(flag) if db.get_bind().dialect.name == "postgresql"
-                else func.json_type(Workspace.setup, "$.feishu_connection_enabled"))
+        dialect_name = db.get_bind().dialect.name
+        workspace_settings = settings_for_reads(Workspace, dialect_name=dialect_name)
+        flag = workspace_settings["feishu_connection_enabled"]
+        kind = (func.json_typeof(flag) if dialect_name == "postgresql"
+                else func.json_type(workspace_settings, "$.feishu_connection_enabled"))
         row = db.execute(select(Workspace.id, flag, kind).where(
             Workspace.id == actor.workspace_id,
         )).one_or_none()

@@ -21,6 +21,7 @@ from app.config import Settings, get_settings
 from app.db.models import Company, Membership, Product, SourceSnapshot, User, Workspace
 from app.db.session import get_db
 from app.db.workflows import ProductDocument
+from app.db.workspace_read_settings import settings_for_reads
 from app.errors import APIError
 from app.integrations.feishu_http import secret_value
 from app.integrations.feishu_models import FeishuInbox
@@ -271,10 +272,13 @@ def knowledge(
         .correlate(Company)
         .exists()
     )
+    workspace_settings = settings_for_reads(
+        Workspace, dialect_name=db.get_bind().dialect.name,
+    )
     candidate_rows = db.execute(
         select(
             Company,
-            Workspace.setup["profile"].label("workspace_profile"),
+            workspace_settings["profile"].label("workspace_profile"),
             demo_product_exists.label("has_demo_product"),
         )
         .join(Workspace, Workspace.id == Company.workspace_id)

@@ -33,6 +33,7 @@ from app.browser_auth import (
 from app.config import Settings, get_settings
 from app.db.models import Company, Membership, User, UserAuthIdentity, Workspace, utc_now
 from app.db.session import get_db
+from app.db.workspace_read_settings import compact_settings_current, settings_for_reads
 from app.errors import APIError
 from app.integrations.feishu_http import open_feishu_http, secret_value
 from app.services.demo_reset import BASELINE
@@ -108,26 +109,36 @@ def current_session(
         raise APIError(401, "unauthorised", "Authentication required")
     from app.services.evidence_investigation import PILOT
 
-    # A baseline contains large document snapshots. Inspect its keys rather than
-    # converting that whole object to text for repeated string comparisons.
+    # A baseline contains large document snapshots. Prefer the compact read
+    # settings column; only inspect the legacy baseline when that column is NULL.
+    read_settings = Workspace.read_settings
+    dialect_name = db.get_bind().dialect.name
     baseline = Workspace.setup[BASELINE]
-    postgres = db.get_bind().dialect.name == "postgresql"
+    postgres = dialect_name == "postgresql"
     baseline_type = func.json_typeof(baseline) if postgres else func.json_type(baseline)
     keys = (
         func.json_object_keys(baseline).table_valued("key")
         if postgres else func.json_each(baseline).table_valued("key")
     )
-    has_demo_baseline = case(
+    has_legacy_demo_baseline = case(
         (baseline_type == "object", select(literal(1)).select_from(keys).exists()),
         else_=False,
     )
+    has_demo_baseline = case(
+        (
+            compact_settings_current(Workspace, dialect_name=dialect_name),
+            read_settings[BASELINE].as_boolean(),
+        ),
+        else_=has_legacy_demo_baseline,
+    )
+    workspace_settings = settings_for_reads(Workspace, dialect_name=dialect_name)
     workspace_row = db.execute(
         select(
             Workspace.id,
             Workspace.name,
             Company.id,
             has_demo_baseline.label("has_demo_baseline"),
-            Workspace.setup[PILOT]["mode"].as_string().label("investigation_mode"),
+            workspace_settings[PILOT]["mode"].as_string().label("investigation_mode"),
         )
         .outerjoin(
             Company,

@@ -201,3 +201,35 @@ def test_connection_flag_projects_only_the_flag_and_preserves_null_default(
         assert result.connected is expected
         assert len(statements) == 1
         assert not re.search(r"(?:SELECT |, )workspaces\.setup(?:,| AS| \nFROM)", statements[0])
+
+
+def test_connection_flag_prefers_compact_read_settings_and_preserves_missing_vs_null(
+    polling_app, monkeypatch
+):
+    from app.api.conversations import connection_state
+
+    client, engine, factory, actor, thread, app = polling_app
+    monkeypatch.setattr("app.services.feishu_deal_links.configured", lambda *_: True)
+    for read_settings, expected in (
+        ({}, True),
+        ({"feishu_connection_enabled": None}, False),
+        ({"feishu_connection_enabled": False}, False),
+        ({"feishu_connection_enabled": True}, True),
+    ):
+        with factory() as db:
+            workspace = db.get(Workspace, actor.workspace_id)
+            assert workspace is not None
+            workspace.setup = {
+                "feishu_connection_enabled": True,
+                "large_baseline": "x" * 100_000,
+            }
+            db.commit()
+            workspace.read_settings = read_settings
+            db.commit()
+        with factory() as db, count_selects(engine) as statements:
+            result = connection_state(db, Settings(app_env="test"), actor)
+        assert result.connected is expected
+        assert len(statements) == 1
+        statement = statements[0].lower()
+        assert "coalesce(workspaces.read_settings, workspaces.setup)" in statement
+        assert "large_baseline" not in statement

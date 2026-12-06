@@ -22,6 +22,7 @@ from app.db.models import (
     Product, SourceSnapshot, User, Workspace, utc_now,
 )
 from app.db.workflows import EvidenceDocument
+from app.db.workspace_read_settings import settings_for_reads
 from app.errors import APIError
 from app.services.mutations import lock_deal, require_editor, require_revision
 from app.services.news_evidence import (
@@ -111,17 +112,19 @@ def default_working_hours() -> WorkingHours:
 
 
 def load_schedule_workspace(db: Session, workspace_id: UUID) -> ScheduleWorkspace | None:
+    dialect_name = db.get_bind().dialect.name
+    workspace_settings = settings_for_reads(Workspace, dialect_name=dialect_name)
     working_hours_configured = (
-        func.json_type(Workspace.setup, f"$.{WORKING_HOURS_KEY}").is_not(None)
-        if db.get_bind().dialect.name == "sqlite"
-        else Workspace.setup[WORKING_HOURS_KEY].is_not(None)
+        func.json_type(workspace_settings, f"$.{WORKING_HOURS_KEY}").is_not(None)
+        if dialect_name == "sqlite"
+        else workspace_settings[WORKING_HOURS_KEY].is_not(None)
     )
     row = db.execute(
         select(
             Workspace.id.label("workspace_id"),
             Workspace.test_slots,
-            Workspace.setup[WORKING_HOURS_KEY].label("working_hours"),
-            Workspace.setup[UNAVAILABLE_DAYS_KEY].label("unavailable_days"),
+            workspace_settings[WORKING_HOURS_KEY].label("working_hours"),
+            workspace_settings[UNAVAILABLE_DAYS_KEY].label("unavailable_days"),
             working_hours_configured.label("working_hours_configured"),
         ).where(Workspace.id == workspace_id)
     ).mappings().one_or_none()
@@ -1224,7 +1227,10 @@ def delivery_plan_defaults(db: Session, deal: Deal, record: DeliveryRecord) -> D
     from app.services.purchase_schedule import buyer_delivery_timing_payload
     from app.services.workspace_records import RECORDS, inspection_minutes
 
-    settings = Workspace.setup[RECORDS][str(deal.manufacturer_company_id)]
+    workspace_settings = settings_for_reads(
+        Workspace, dialect_name=db.get_bind().dialect.name,
+    )
+    settings = workspace_settings[RECORDS][str(deal.manufacturer_company_id)]
     timing = buyer_delivery_timing_payload(deal)
     company, buyer = db.execute(
         select(settings, timing).where(Workspace.id == deal.workspace_id)

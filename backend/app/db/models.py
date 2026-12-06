@@ -18,11 +18,20 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    case,
+    event,
+    null,
     text,
 )
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
+from app.db.workspace_read_settings import (
+    compact_settings_current,
+    postgres_read_settings_expression,
+    project_read_settings,
+)
 
 
 def utc_now() -> datetime:
@@ -36,6 +45,7 @@ class Workspace(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     test_slots: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     setup: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    read_settings: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -558,3 +568,39 @@ class ComplianceLibrary(Base):
     )
     kind: Mapped[str] = mapped_column(String(12), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+
+
+@event.listens_for(Workspace, "before_insert")
+def _workspace_read_settings_before_insert(_mapper, connection, target: Workspace) -> None:
+    projection = project_read_settings(target.setup)
+    if connection.dialect.name == "postgresql":
+        target.read_settings = postgres_read_settings_expression(projection)
+    else:
+        target.read_settings = projection
+
+
+@event.listens_for(Workspace, "before_update")
+def _workspace_read_settings_before_update(_mapper, connection, target: Workspace) -> None:
+    state = sa_inspect(target)
+    setup_changed = state.attrs.setup.history.has_changes()
+    if connection.dialect.name != "postgresql":
+        if setup_changed:
+            target.read_settings = project_read_settings(target.setup)
+        return
+
+    if setup_changed:
+        projection = project_read_settings(target.setup)
+        target.read_settings = postgres_read_settings_expression(projection)
+        return
+
+    # Do not load or serialize setup for an unrelated update.  A compact value
+    # with a current marker can be refreshed; a stale value is cleared so reads
+    # continue falling back to setup after an old writer changed that payload.
+    current_or_null = case(
+        (
+            compact_settings_current(Workspace, dialect_name="postgresql"),
+            postgres_read_settings_expression(Workspace.read_settings),
+        ),
+        else_=null(),
+    )
+    target.read_settings = current_or_null

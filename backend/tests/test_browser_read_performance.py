@@ -165,15 +165,24 @@ def test_existing_mascot_slot_reads_only_its_settings_entry(
     from app.services.conversations import mascot_slots
 
     deal_id = uuid4()
-    with browser_context["factory"].begin() as db:
-        db.get(Workspace, WORKSPACE_ID).setup = {
+    with browser_context["factory"]() as db:
+        workspace = db.get(Workspace, WORKSPACE_ID)
+        assert workspace is not None
+        workspace.setup = {
             "demo_baseline": {"snapshot": "large" * 10_000},
+            "deal_mascots": {"slots": {str(deal_id): 1}, "next_slot": 2},
+        }
+        db.commit()
+        workspace.read_settings = {
             "deal_mascots": {"slots": {str(deal_id): 3}, "next_slot": 4},
         }
+        db.commit()
     with browser_context["factory"]() as db, count_selects(browser_context["engine"]) as selects:
         assert mascot_slots(db, WORKSPACE_ID, [deal_id]) == {str(deal_id): 3}
     assert len(selects) == 1
-    assert "json_extract" in selects[0].lower()
+    statement = selects[0].lower()
+    assert "json_extract" in statement
+    assert "coalesce(workspaces.read_settings, workspaces.setup)" in statement
     assert "workspaces.test_slots" not in selects[0].lower()
 
 
@@ -265,6 +274,51 @@ def test_session_reads_flags_without_fetching_workspace_snapshots(
     assert set(response.json()["capabilities"]) & {"demo_reset", "evidence_investigation"} == expected
     assert "setup" not in columns
     assert "test_slots" not in columns
+    assert "unrelated_document_records" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("role", "read_settings", "expected"),
+    [
+        ("owner", {"demo_baseline": True, "evidence_investigation": {"mode": "fixed"}},
+         {"demo_reset", "evidence_investigation"}),
+        ("owner", {"demo_baseline": False, "evidence_investigation": {"mode": "zhida"}},
+         {"evidence_investigation"}),
+        ("owner", {}, set()),
+        ("owner", {"demo_baseline": None, "evidence_investigation": {"mode": None}}, set()),
+        ("editor", {"demo_baseline": True, "evidence_investigation": {"mode": "fixed"}},
+         {"evidence_investigation"}),
+        ("viewer", {"demo_baseline": True, "evidence_investigation": {"mode": "zhida"}},
+         {"evidence_investigation"}),
+    ],
+)
+def test_session_prefers_compact_flags_and_preserves_capability_parity(
+    browser_context: dict[str, Any], role, read_settings, expected,
+) -> None:
+    with browser_context["factory"]() as db:
+        workspace = db.get(Workspace, WORKSPACE_ID)
+        assert workspace is not None
+        workspace.setup = {
+            "demo_baseline": {"snapshot": "large" * 10_000},
+            "evidence_investigation": {"mode": "fixed"},
+            "unrelated_document_records": "private-document-payload" * 100_000,
+        }
+        db.commit()
+        workspace.read_settings = read_settings
+        db.get(Membership, (WORKSPACE_ID, USER_ID)).role = role
+        db.commit()
+
+    with count_selects(browser_context["engine"]) as selects:
+        with TestClient(browser_context["app"]) as client:
+            response = client.get("/api/v1/session", cookies={COOKIE: TOKEN})
+
+    assert response.status_code == 200
+    assert (
+        set(response.json()["capabilities"]) & {"demo_reset", "evidence_investigation"}
+        == expected
+    )
+    workspace_query = next(query for query in selects if "from workspaces" in query.lower())
+    assert "coalesce(workspaces.read_settings, workspaces.setup)" in workspace_query.lower()
     assert "unrelated_document_records" not in response.text
 
 
