@@ -260,6 +260,7 @@ a.messageFile {
 .scope[data-deal-tools] > .scopeName { display: block; flex: 1; min-width: 0; }
 .scope[data-deal-tools] .chatMarket { margin-inline-end: .55rem; }
 .scopeTools { flex: none; margin-inline-start: auto; }
+.scopeTools > div { gap: 0; }
 .homeConversation .scopeTools button { padding: 0; background: transparent; color: #a9bad0; }
 .homeConversation .scopeTools button:hover { background: #ffffff12; color: #e2effb; }
 .dealScopeTitle { color: #edf4ff; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
