@@ -4,6 +4,8 @@ import { NextRequest } from "next/server";
 import { proxy } from "../../src/proxy";
 
 const validToken = "v".repeat(43);
+const routerStateTree = encodeURIComponent(JSON.stringify(["", { children: ["__PAGE__", {}, null, null, 512] }, null, null, 528]));
+const rscHash = "Kj5MPPJ2XCusE5Hx";
 const session = {
   user: { id: "00000000-0000-4000-8000-000000000001", display_name: "Auth test" },
   workspace: { id: "00000000-0000-4000-8000-000000000002", name: "Private workspace", primary_company_id: null },
@@ -167,15 +169,42 @@ for (const [name, token] of unavailableSessionCases) {
   });
 }
 
-test("an unavailable RSC navigation does not put its RSC marker in the retry target", async ({ request }) => {
-  const response = await request.get("/twins/10000000-0000-4000-8000-000000000001?view=evidence&_rsc=auth-test", {
-    headers: { Cookie: `ldt_session=${"u".repeat(43)}` }, maxRedirects: 0,
+test("a valid-cookie RSC navigation skips an unavailable backend and returns only the client bootstrap", async ({ request }) => {
+  unavailableValidSession = true;
+  const response = await request.get(`/twins/10000000-0000-4000-8000-000000000001?view=evidence&_rsc=${rscHash}`, {
+    headers: { RSC: "1", "Next-URL": "/", "Next-Router-State-Tree": routerStateTree, Cookie: `ldt_session=${validToken}` }, maxRedirects: 0,
   });
   expect(response.status()).toBe(200);
+  expect(response.headers()["cache-control"]).toContain("no-store");
   const body = await response.text();
-  expect(body).toContain('href="/twins/10000000-0000-4000-8000-000000000001?view=evidence"');
-  expect(body).not.toContain("_rsc=auth-test");
+  expect(body).not.toContain("暂时无法确认登录状态");
   expect(body).not.toContain("workspace-rail");
+  expect(body).not.toContain("Private workspace");
+  expect(sessionReads).toEqual([]);
+});
+
+test("a valid-cookie RSC navigation does not wait for a delayed backend session check", async ({ request }) => {
+  validSessionDelayMs = 15_000;
+  const response = await request.get(`/twins?_rsc=${rscHash}`, {
+    headers: { RSC: "1", "Next-URL": "/", "Next-Router-State-Tree": routerStateTree, Cookie: `ldt_session=${validToken}` }, maxRedirects: 0, timeout: 2_000,
+  });
+  expect(response.status()).toBe(200);
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(sessionReads).toEqual([]);
+});
+
+test("RSC navigation redirects without a valid-format cookie and never checks the backend", async ({ request }) => {
+  for (const cookie of [undefined, "ldt_session=not-a-session-token"]) {
+    const response = await request.get("/twins?_rsc=auth-test", {
+      headers: { RSC: "1", ...(cookie ? { Cookie: cookie } : {}) }, maxRedirects: 0,
+    });
+    expect(response.status()).toBe(307);
+    const location = new URL(response.headers().location, "http://127.0.0.1:3108");
+    expect(location.pathname).toBe("/sign-in");
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(await response.text()).not.toContain("workspace-rail");
+    expect(sessionReads).toEqual([]);
+  }
 });
 
 test("authenticated requests are verified by the backend and cannot be publicly cached", async ({ request }) => {
@@ -198,13 +227,13 @@ test("a slow valid session opens its page instead of repeating the retry gate", 
   expect(sessionReads).toEqual([`ldt_session=${validToken}`]);
 });
 
-test("RSC navigation and prefetch require the same session", async ({ request }) => {
-  const requests: Record<string, string>[] = [{ RSC: "1" }, { RSC: "1", "Next-Router-Prefetch": "1" }];
-  for (const extraHeaders of requests) {
-    const response = await request.get("/twins?_rsc=auth-test", { headers: extraHeaders, maxRedirects: 0 });
-    expect(response.status()).toBe(307);
-    expect(await response.text()).not.toContain("workspace-rail");
-  }
+test("RSC prefetch still redirects without a session cookie", async ({ request }) => {
+  const response = await request.get("/twins?_rsc=auth-test", {
+    headers: { RSC: "1", "Next-Router-Prefetch": "1" }, maxRedirects: 0,
+  });
+  expect(response.status()).toBe(307);
+  expect(await response.text()).not.toContain("workspace-rail");
+  expect(sessionReads).toEqual([]);
 });
 
 test("password login, recovery and public assets stay reachable", async ({ request }) => {

@@ -4,6 +4,7 @@ import type { NextRequest } from "next/server";
 // Cold database connections can take longer than five seconds even for a valid
 // session. Keep this bounded without turning normal latency into a retry loop.
 const sessionTimeoutMs = 15_000;
+const sessionTokenPattern = /^[a-zA-Z0-9_-]{43}$/;
 type SessionCheck = "valid" | "signed_out" | "unavailable";
 const publicComplianceFiles = new Set([
   "/compliance/blue-marble.jpg",
@@ -38,9 +39,20 @@ function sessionUnavailable(request: NextRequest) {
   return response;
 }
 
+function hasValidSessionCookie(request: NextRequest) {
+  const token = request.cookies.get("ldt_session")?.value;
+  return Boolean(token && sessionTokenPattern.test(token));
+}
+
+function isRscNavigation(request: NextRequest) {
+  // Next strips the internal `RSC` header before invoking Proxy in Node, but
+  // the App Router preserves `Next-URL` on its Flight navigation requests.
+  return request.headers.get("RSC") === "1" || request.headers.has("Next-URL");
+}
+
 async function checkSession(request: NextRequest): Promise<SessionCheck> {
   const token = request.cookies.get("ldt_session")?.value;
-  if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return "signed_out";
+  if (!token || !sessionTokenPattern.test(token)) return "signed_out";
 
   try {
     // On Vercel the API service binding is available to route handlers. The
@@ -83,6 +95,15 @@ export async function proxy(request: NextRequest) {
   // Fixture mode is an explicit local-only development bypass. Vercel must
   // still validate the session even if an unsafe fixture flag is present.
   if (process.env.PRODUCT_API_MODE === "fixtures" && !process.env.VERCEL) return next();
+
+  // Client RSC navigations render a public client shell. Private API reads
+  // perform the scoped session and workspace checks without blocking a route transition.
+  if (isRscNavigation(request)) {
+    if (!hasValidSessionCookie(request)) return redirectToSignIn(request);
+    const response = next();
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
 
   const session = await checkSession(request);
   if (session === "signed_out") return redirectToSignIn(request);
