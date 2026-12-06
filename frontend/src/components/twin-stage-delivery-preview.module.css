@@ -542,7 +542,7 @@
   overflow: visible;
   flex: 1 1 auto;
   min-height:0;
-  padding: 18px 20px 0;
+  padding: 18px 20px 20px;
 }
 
 .timelineReference {
@@ -1407,4 +1407,28 @@
 [data-drawer] .deliveryPromptList {
   display: flex;
   flex-wrap: wrap;
+}
+
+.currentStepActions {
+  justify-content: flex-end;
+}
+
+.restoreFeedback {
+  margin: .6rem 0 0;
+  color: #a5dec2;
+  font-size: .875rem;
+}
+
+.restoreFeedback[role="alert"] {
+  color: #ffb4b4;
+}
+
+@media (max-width: 600px) {
+  .preview[data-drawer] .timelineCard {
+    padding: 14px;
+  }
+
+  .currentStepActions {
+    justify-content: flex-start;
+  }
 }

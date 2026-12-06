@@ -1016,6 +1016,7 @@ test("the Feishu picker opens an existing deal discussion without linking or pos
 });
 
 test("delivery action opens sourced recovery inline and the decision appears in chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 680 });
   const initial = await (await page.request.get("/api/v1/delivery/schedule")).json() as components["schemas"]["SharedSchedule"];
   const order = initial.orders.find(item => item.assignment && !item.release_number);
   if (!order?.assignment) throw new Error("The delivery fixture needs a scheduled order.");
@@ -1025,14 +1026,20 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   const source = "https://zhuanlan.zhihu.com/p/2012842130343753689";
   let reported = false;
   let decided = false;
+  let restored = false;
+  const later = {
+    ...current.slot,
+    start: new Date(Date.parse(current.slot.start) + 21 * 86_400_000).toISOString(),
+    end: new Date(Date.parse(current.slot.end) + 21 * 86_400_000).toISOString(),
+  };
   const receipt = { at: current.slot.start, actor: dealId, text: "已记录买方同意" };
-  const record = () => !reported ? { ...order.record, disruption: null } : { ...order.record, disruption: {
+  const record = () => !reported || restored ? { ...order.record, disruption: null } : { ...order.record, disruption: {
     slot: current.slot, reported: { ...receipt, text: "买方验收员无法按原定时间到场。请比较可行的方案。" }, research_status: "ready",
     buyer: decided ? receipt : undefined,
     leads: [{ url: source, title: "工业设备视频见证", action: "核对视频见证条件", technique: "video" }],
   } };
-  const schedule = () => ({ ...initial, orders: [{ ...order, revision: order.revision + Number(decided),
-    record: record(), assignment: reported ? { ...current, mode: "remote_pending" } : current,
+  const schedule = () => ({ ...initial, available_slots: [current.slot, later], orders: [{ ...order, revision: order.revision + Number(decided) + Number(restored),
+    record: record(), assignment: reported && !restored ? { ...current, mode: "remote_pending" } : current,
     recommended_recovery: "video", recovery_windows: [] }],
   });
   const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [{
@@ -1046,11 +1053,17 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: schedule() }));
   await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
     headers: { "x-data-source": "backend" },
-    json: { record: record(), revision: order.revision + Number(decided), phase: "ongoing", blockers: [] },
+    json: { record: record(), revision: order.revision + Number(decided) + Number(restored), phase: "ongoing", blockers: [] },
   }));
   await page.route(`**/api/v1/deals/${dealId}/delivery/recovery`, route => {
-    expect(route.request().postDataJSON().decision).toBe("buyer");
-    decided = true;
+    const body = route.request().postDataJSON();
+    if (!decided) {
+      expect(body.decision).toBe("buyer");
+      decided = true;
+    } else {
+      expect(body).toMatchObject({ decision: "restore_onsite", current_start: current.slot.start, base_revision: order.revision + 1 });
+      restored = true;
+    }
     return route.fulfill({ json: schedule() });
   });
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
@@ -1075,6 +1088,17 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   await timeline.getByRole("button", { name: "买方验收员无法按原定时间到场" }).click();
   await expect(timeline.getByRole("heading", { name: "比较方案" })).toBeVisible();
   await expect(drawer.getByRole("button", { name: "处理变更", exact: true })).toHaveCount(0);
+  const header = drawer.getByRole("heading", { name: order.title, exact: true });
+  const headerPosition = await header.boundingBox();
+  const calendarDays = timeline.locator('[aria-label="验收时段"] section');
+  await expect(calendarDays).toHaveCount(2);
+  const [firstDay, secondDay] = await Promise.all([calendarDays.nth(0).boundingBox(), calendarDays.nth(1).boundingBox()]);
+  expect(firstDay!.y).toBe(secondDay!.y);
+  expect(secondDay!.x).toBeGreaterThan(firstDay!.x);
+  await timeline.getByRole("heading", { name: "比较方案" }).hover();
+  await page.mouse.wheel(0, 1200);
+  await expect(calendarDays.last()).toBeInViewport();
+  expect(await header.boundingBox()).toEqual(headerPosition);
   await expect(timeline.getByText("买方验收员无法按原定时间到场", { exact: true })).toBeVisible();
   await timeline.getByRole("button", { name: /^验收，/ }).click();
   await expect(timeline.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
@@ -1088,6 +1112,14 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   await expect(lead).toHaveAttribute("href", source);
   await drawer.getByRole("button", { name: "记录买方同意" }).click();
   await expect(drawer.getByText("买方已同意", { exact: false }).first()).toBeVisible();
+  await timeline.getByRole("button", { name: "收起方案" }).click();
+  const inspection = timeline.getByRole("button", { name: /^验收，/ });
+  const originalTime = await inspection.getAttribute("aria-label");
+  await timeline.getByRole("button", { name: "恢复原现场验收", exact: true }).click();
+  await expect(timeline.getByRole("status")).toHaveText("已恢复原时段现场验收。");
+  await expect(timeline.getByRole("button", { name: "记录验收结果" })).toBeVisible();
+  await expect(timeline.getByRole("button", { name: "处理变更" })).toBeVisible();
+  await expect(inspection).toHaveAttribute("aria-label", originalTime!);
   await drawer.getByRole("button", { name: "关闭商机概览" }).click();
   await expect(page.getByText("已记录买方同意视频验收。", { exact: true })).toBeVisible();
 });

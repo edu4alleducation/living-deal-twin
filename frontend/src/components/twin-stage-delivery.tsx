@@ -426,6 +426,8 @@ export function TwinDeliveryStage({
   const [reportThread, setReportThread] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreFeedback, setRestoreFeedback] = useState<{ text: string; error?: boolean }>();
   const [etaSaved, setEtaSaved] = useState(false);
   const [calendarMode, setCalendarMode] = useState<"day" | "manage">("day");
   const [editingMilestone, setEditingMilestone] = useState<Milestone | null>(null);
@@ -475,7 +477,7 @@ export function TwinDeliveryStage({
   const previewAssignment = previewOrder?.assignment ?? null;
   const assignment = currentOrder?.assignment ?? (completed ? currentPlan?.last_assignment : null) ?? null;
   const actualRecord = currentPlan;
-  const awaitingRecovery = Boolean(actualRecord?.disruption && !completed
+  const awaitingRecovery = Boolean((currentOrder ? currentOrder.record.disruption : actualRecord?.disruption) && !completed
     && (!assignment || ["remote_pending", "remote_declined"].includes(assignment.mode) || currentOrder?.infeasible_slot));
   const actualInspection = latestActual(actualRecord, "inspection");
   const actualDispatch = latestActual(actualRecord, "dispatch");
@@ -715,9 +717,36 @@ export function TwinDeliveryStage({
   function startAction(panel: "options" | "eta" | null, nextTopic: DeliveryResearchTopic | null = null) {
     setActionPanel(panel);
     setShowChanges(false);
+    setRestoreFeedback(undefined);
     setTopic(nextTopic);
     setActionError("");
     setEtaSaved(false);
+  }
+
+  async function restoreInspection() {
+    if (!editable || !currentOrder?.record.disruption || !assignment || restoreBusy || reportThread) return;
+    setRestoreBusy(true);
+    setRestoreFeedback(undefined);
+    try {
+      const updated = await productApi.decideRecovery(deal.id, {
+        base_revision: currentOrder.revision,
+        decision: "restore_onsite",
+        current_start: assignment.slot.start,
+        release_number: activeRelease,
+      });
+      setSchedule(updated);
+      state.retry();
+      onChanged();
+      startAction(null);
+      setRestoreFeedback({ text: "已恢复原时段现场验收。" });
+    } catch (reason) {
+      setRestoreFeedback({
+        text: reason instanceof ApiError ? reason.message : "暂时无法恢复现场验收，请重试。",
+        error: true,
+      });
+    } finally {
+      setRestoreBusy(false);
+    }
   }
 
   function openActual(milestone: Milestone, proposal?: ActualMilestone) {
@@ -1181,6 +1210,9 @@ export function TwinDeliveryStage({
         {canShowChanges && <Button tone="quiet" aria-expanded={showChanges}
           aria-controls={showChanges ? `${formId}-delivery-changes` : undefined}
           onClick={() => setShowChanges(!showChanges)}>处理变更</Button>}
+        {recoveryOpen && editable && currentOrder?.record.disruption && assignment && !currentOrder.infeasible_slot &&
+          <Button type="button" tone="quiet" disabled={restoreBusy || Boolean(reportThread)}
+            onClick={() => void restoreInspection()}>{restoreBusy ? "正在恢复…" : "恢复原现场验收"}</Button>}
         {recoveryOpen || choosingOptions ? <Button type="button" tone={choosingOptions ? "quiet" : "default"}
           aria-expanded={choosingOptions} aria-controls={choosingOptions ? `${formId}-delivery-options` : undefined}
           disabled={!choosingOptions && !schedule}
@@ -1192,13 +1224,14 @@ export function TwinDeliveryStage({
           }}>{nextAction}</Button> : allReleasesSuccessful ? completionButton : null}
       </div>}
     </div>
+    {restoreFeedback && <p className={styles.restoreFeedback} role={restoreFeedback.error ? "alert" : "status"}>{restoreFeedback.text}</p>}
     {showChanges && canShowChanges && deliveryPrompts}
   </div>;
 
   const optionsPanel = choosingOptions && <section id={`${formId}-delivery-options`} className={styles.deliveryOptions}>
     {!inDrawer && <button type="button" className={styles.contextLink} onClick={() => startAction(null)}>‹ 返回交付</button>}
     {(actionBusy || reportThread) && <p role="status">正在核对排程并查找知乎建议…</p>}
-    {schedule && !actionBusy && <SharedBenchCalendar compact allowReschedule schedule={schedule} dealId={deal.id}
+    {schedule && !actionBusy && <SharedBenchCalendar compact allowReschedule restoreInParent={Boolean(inDrawer && recoveryOpen)} schedule={schedule} dealId={deal.id}
       releaseNumber={activeRelease} onUpdate={updated => {
         setSchedule(updated);
         state.retry();
@@ -1208,7 +1241,7 @@ export function TwinDeliveryStage({
           && !["remote_pending", "remote_declined"].includes(revised.assignment.mode)
           && (recoveryOpen || assignment?.slot.start !== revised.assignment.slot.start)) startAction(null);
       }}
-      readOnly={!editable || Boolean(reportThread && !actualRecord?.disruption)}
+      readOnly={!editable || restoreBusy || Boolean(reportThread && !currentOrder?.record.disruption)}
       onSelectCurrent={() => startAction(null)} />}
   </section>;
 

@@ -1158,3 +1158,16 @@
 .recoveryExceptions button { margin: 0 6px 6px 0; }
 .recoveryCalendarTitle { margin-bottom: 8px; font-weight: 600; }
 .recoveryCalendarTitle small { margin-inline-start: 5px; font-weight: 400; }
+
+.recoveryCalendarGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+  gap: .65rem;
+  align-items: start;
+}
+
+.recoveryDay {
+  overflow: hidden;
+  border: 1px solid #354d63;
+  border-radius: .65rem;
+}

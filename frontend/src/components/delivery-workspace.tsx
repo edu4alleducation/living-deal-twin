@@ -934,8 +934,8 @@ function recoveryReason(reason: Schemas["RecoveryWindow"]["unavailable_reason"])
   }
 }
 
-export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false, compact = false, allowReschedule = false }: {
-  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean; compact?: boolean; allowReschedule?: boolean;
+export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false, compact = false, allowReschedule = false, restoreInParent = false }: {
+  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean; compact?: boolean; allowReschedule?: boolean; restoreInParent?: boolean;
 }) {
   const { session } = useSession();
   const [view, setView] = useState<RecoveryView | null>(null);
@@ -1018,6 +1018,73 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
   if (previous) days.add(benchDay.format(new Date(previous)));
   const weeks = [...new Set([...days].map(weekOf))].sort();
 
+  function renderCalendarDay(date: Date) {
+    const day = date.toISOString().slice(0, 10);
+    const slots = visibleSlots.filter(slot => benchDay.format(new Date(slot.start)) === day);
+    const oldDay = previous && benchDay.format(new Date(previous)) === day;
+    const oldSlotRepresented = previous && slots.some(slot => Date.parse(slot.start) === Date.parse(previous));
+    return <section key={day} className={`${compact ? styles.recoveryDay : "border-r border-teal-200/15 last:border-r-0"} ${styles.sharedCalendarDay} ${day === today ? styles.sharedCalendarToday : ""} min-w-0`} aria-label={dayName.format(date)}>
+      <h3 className="border-b border-teal-200/20 bg-teal-200/[.04] px-1 py-2 text-center text-xs font-semibold text-white sm:text-sm">{dayName.format(date)}</h3>
+      <div className="space-y-2 break-words p-1 sm:p-2">
+        {slots.map(slot => {
+          const order = occupied.get(Date.parse(slot.start));
+          const current = order?.deal_id === dealId && (order?.release_number ?? null) === (releaseNumber ?? null);
+          const proposed = preview && Date.parse(preview.slot.start) === Date.parse(slot.start) &&
+            (awaitingReplacement || moving);
+          const collision = moving && target?.occupied_by && target.slot.start === slot.start;
+          const released = previous && Date.parse(previous) === Date.parse(slot.start);
+          const time = benchTime.format(new Date(slot.start));
+          const proposalLabel = activeView === "video" ? "拟视频验收 · 待确认" :
+            activeView === "local" ? "拟委托现场代表 · 待核实" : "拟改期";
+          const marker = proposed ? <p className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${preview.lateness_seconds
+            ? "border-amber-200/55 bg-amber-300/15 text-amber-100" : "border-emerald-200/55 bg-emerald-300/15 text-emerald-100"}`}>
+            {time} · {proposalLabel}
+          </p> : null;
+          if (current && awaitingReplacement && compact) return <div key={slot.start}>
+            {marker ?? <p className="rounded-lg border border-dashed border-sky-300/40 px-2 py-2 text-xs">{time} · 原时段暂留</p>}
+          </div>;
+          if (current && awaitingReplacement) return <div key={slot.start} className="space-y-1.5">
+            <p className="rounded-lg border border-dashed border-rose-300/50 bg-rose-400/[.08] px-2 py-1.5 text-xs text-rose-100">
+              {time} · <del>原现场验收</del> · 原时段暂留
+            </p>
+            {marker}
+          </div>;
+          if (collision) return <div key={slot.start} className="rounded-lg border border-rose-300/65 bg-rose-400/15 px-2.5 py-2 text-xs text-rose-100">
+            <p className="font-semibold">{time} · 时段冲突</p>
+            <p className="mt-1 break-words">{target.occupied_by} 已占用</p>
+          </div>;
+          if (marker) return <div key={slot.start}>{marker}</div>;
+          const window = awaitingReplacement || (compact && moving) ? windows.find(item => Date.parse(item.slot.start) === Date.parse(slot.start)) : undefined;
+          if (!order && compact && moving && window?.assignment) return <button key={slot.start}
+            type="button" className={styles.recoveryAvailable} disabled={!canWrite || busy}
+            onClick={() => {
+              setTargetStarts({ ...targetStarts, [activeView]: window.slot.start });
+              setError("");
+            }}>
+            {time} · {window.assignment.lateness_seconds ? latenessLabel(window.assignment.lateness_seconds) : "可选 · 预计按时"}
+          </button>;
+          if (!order) return <p key={slot.start} className={window && !window.assignment ? "px-2 py-1.5 text-xs text-amber-200" : "px-2 py-1.5 text-xs text-slate-300"}>
+            {time} · {released ? "原时段已释放" : window?.occupied_by ? `${window.occupied_by} 已占用` :
+              window && !window.assignment ? recoveryReason(window.unavailable_reason) : window?.assignment ? "可选" : "空闲"}
+          </p>;
+          const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
+          const label = order.infeasible_slot ? "原时段暂留" : current ? (assignment?.mode === "remote" ? "视频验收已确认" :
+            restored ? "现场验收已恢复" : "当前安排") : "已占用";
+          return <Link key={slot.start} href={current ? "#delivery-timeline-heading" : deliveryLink(order)}
+            onClick={current ? onSelectCurrent : undefined}
+            aria-current={current ? "true" : undefined}
+            className={`block rounded-lg border px-2.5 py-2 hover:brightness-125 ${current && !order.infeasible_slot ?
+              "border-teal-200/60 bg-teal-400/15 text-teal-100" : "border-amber-300/35 bg-amber-400/[.08] text-amber-100"}`}>
+            <span className="block text-xs font-semibold tabular-nums">{time} · {label}</span>
+            {!current ? <span className="mt-1 block break-words text-xs text-slate-200">{order.title}</span> : null}
+          </Link>;
+        })}
+        {oldDay && !oldSlotRepresented ? <p className="px-2 text-xs text-slate-300">原时段已释放</p> : null}
+        {!slots.length && !oldDay ? <p className="text-center text-xs text-slate-400" aria-label="无排程">—</p> : null}
+      </div>
+    </section>;
+  }
+
   return <section id="shared-bench-calendar" aria-labelledby="shared-bench-heading" className={compact ? styles.recoveryPanel : `${styles.workspace} glass-panel mt-6 scroll-mt-6 rounded-2xl p-4 sm:p-6`}>
     <header className="mb-4 flex flex-wrap items-center gap-3">
       {!compact && <Icon name="activity" size={21} />}
@@ -1078,7 +1145,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           </span>;
         })}
       </div>
-      {canWrite && activeView === "current" ? <Button tone="quiet" disabled={busy}
+      {canWrite && activeView === "current" && !restoreInParent ? <Button tone="quiet" disabled={busy}
         onClick={() => void recordDecision("restore_onsite")}>
         {awaitingReplacement ? "验收员可到场，恢复现场验收" : "双方已同意改回现场验收"}
       </Button> : null}
@@ -1164,83 +1231,20 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     {error ? <p className="mb-3 text-sm text-rose-200" role="alert">{error}</p> : null}
     {compact && <h3 className={styles.recoveryCalendarTitle}>验收日历 <small>显示有时段的日期</small></h3>}
     {!weeks.length ? <p className="text-sm text-slate-300">暂无可用验收时段。</p> : null}
-    {weeks.map(week => {
+    {compact ? <div className={styles.recoveryCalendarGrid} aria-label="验收时段">
+      {[...days].sort().map(day => renderCalendarDay(new Date(`${day}T00:00:00Z`)))}
+    </div> : weeks.map(week => {
       const monday = new Date(`${week}T00:00:00Z`);
       const weekDates = Array.from({ length: 7 }, (_, index) => {
         const date = new Date(monday);
         date.setUTCDate(date.getUTCDate() + index);
         return date;
       });
-      const columns = weekDates.filter((date, index) => (!compact && index < 5) || days.has(date.toISOString().slice(0, 10)));
+      const columns = weekDates.filter((date, index) => index < 5 || days.has(date.toISOString().slice(0, 10)));
       return <div key={week} className="mb-3 overflow-x-auto rounded-xl border border-teal-200/20 last:mb-0">
-        <div className={`${compact ? styles.recoveryCalendarGrid : styles.sharedCalendarGrid} grid`}
-          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(${compact ? "8.5rem" : "3rem"}, 1fr))` }}>
-          {columns.map(date => {
-            const day = date.toISOString().slice(0, 10);
-            const slots = visibleSlots.filter(slot => benchDay.format(new Date(slot.start)) === day);
-            const oldDay = previous && benchDay.format(new Date(previous)) === day;
-            const oldSlotRepresented = previous && slots.some(slot => Date.parse(slot.start) === Date.parse(previous));
-            return <section key={day} className={`${styles.sharedCalendarDay} ${day === today ? styles.sharedCalendarToday : ""} min-w-0 border-r border-teal-200/15 last:border-r-0`} aria-label={dayName.format(date)}>
-              <h3 className="border-b border-teal-200/20 bg-teal-200/[.04] px-1 py-2 text-center text-xs font-semibold text-white sm:text-sm">{dayName.format(date)}</h3>
-              <div className="space-y-2 break-words p-1 sm:p-2">
-                {slots.map(slot => {
-                  const order = occupied.get(Date.parse(slot.start));
-                  const current = order?.deal_id === dealId && (order?.release_number ?? null) === (releaseNumber ?? null);
-                  const proposed = preview && Date.parse(preview.slot.start) === Date.parse(slot.start) &&
-                    (awaitingReplacement || moving);
-                  const collision = moving && target?.occupied_by && target.slot.start === slot.start;
-                  const released = previous && Date.parse(previous) === Date.parse(slot.start);
-                  const time = benchTime.format(new Date(slot.start));
-                  const proposalLabel = activeView === "video" ? "拟视频验收 · 待确认" :
-                    activeView === "local" ? "拟委托现场代表 · 待核实" : "拟改期";
-                  const marker = proposed ? <p className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${preview.lateness_seconds
-                    ? "border-amber-200/55 bg-amber-300/15 text-amber-100" : "border-emerald-200/55 bg-emerald-300/15 text-emerald-100"}`}>
-                    {time} · {proposalLabel}
-                  </p> : null;
-                  if (current && awaitingReplacement && compact) return <div key={slot.start}>
-                    {marker ?? <p className="rounded-lg border border-dashed border-sky-300/40 px-2 py-2 text-xs">{time} · 原时段暂留</p>}
-                  </div>;
-                  if (current && awaitingReplacement) return <div key={slot.start} className="space-y-1.5">
-                    <p className="rounded-lg border border-dashed border-rose-300/50 bg-rose-400/[.08] px-2 py-1.5 text-xs text-rose-100">
-                      {time} · <del>原现场验收</del> · 原时段暂留
-                    </p>
-                    {marker}
-                  </div>;
-                  if (collision) return <div key={slot.start} className="rounded-lg border border-rose-300/65 bg-rose-400/15 px-2.5 py-2 text-xs text-rose-100">
-                    <p className="font-semibold">{time} · 时段冲突</p>
-                    <p className="mt-1 break-words">{target.occupied_by} 已占用</p>
-                  </div>;
-                  if (marker) return <div key={slot.start}>{marker}</div>;
-                  const window = awaitingReplacement || (compact && moving) ? windows.find(item => Date.parse(item.slot.start) === Date.parse(slot.start)) : undefined;
-                  if (!order && compact && moving && window?.assignment) return <button key={slot.start}
-                    type="button" className={styles.recoveryAvailable} disabled={!canWrite || busy}
-                    onClick={() => {
-                      setTargetStarts({ ...targetStarts, [activeView]: window.slot.start });
-                      setError("");
-                    }}>
-                    {time} · {window.assignment.lateness_seconds ? latenessLabel(window.assignment.lateness_seconds) : "可选 · 预计按时"}
-                  </button>;
-                  if (!order) return <p key={slot.start} className={window && !window.assignment ? "px-2 py-1.5 text-xs text-amber-200" : "px-2 py-1.5 text-xs text-slate-300"}>
-                    {time} · {released ? "原时段已释放" : window?.occupied_by ? `${window.occupied_by} 已占用` :
-                      window && !window.assignment ? recoveryReason(window.unavailable_reason) : window?.assignment ? "可选" : "空闲"}
-                  </p>;
-                  const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
-                  const label = order.infeasible_slot ? "原时段暂留" : current ? (assignment?.mode === "remote" ? "视频验收已确认" :
-                    restored ? "现场验收已恢复" : "当前安排") : "已占用";
-                  return <Link key={slot.start} href={current ? "#delivery-timeline-heading" : deliveryLink(order)}
-                    onClick={current ? onSelectCurrent : undefined}
-                    aria-current={current ? "true" : undefined}
-                    className={`block rounded-lg border px-2.5 py-2 hover:brightness-125 ${current && !order.infeasible_slot ?
-                      "border-teal-200/60 bg-teal-400/15 text-teal-100" : "border-amber-300/35 bg-amber-400/[.08] text-amber-100"}`}>
-                    <span className="block text-xs font-semibold tabular-nums">{time} · {label}</span>
-                    {!current ? <span className="mt-1 block break-words text-xs text-slate-200">{order.title}</span> : null}
-                  </Link>;
-                })}
-                {oldDay && !oldSlotRepresented ? <p className="px-2 text-xs text-slate-300">原时段已释放</p> : null}
-                {!slots.length && !oldDay ? <p className="text-center text-xs text-slate-400" aria-label="无排程">—</p> : null}
-              </div>
-            </section>;
-          })}
+        <div className={`${styles.sharedCalendarGrid} grid`}
+          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(3rem, 1fr))` }}>
+          {columns.map(renderCalendarDay)}
         </div>
       </div>;
     })}
