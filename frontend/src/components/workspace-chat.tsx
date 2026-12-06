@@ -203,7 +203,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const memoryKey = memoryScope && href ? `${memoryScope}:${href}` : null;
   const [resume] = useState(() => memoryKey ? agentChatPositions.get(memoryKey) : undefined);
   const [observedDeal, setObservedDeal] = useState<{ id: string; revision: number }>();
-  const [dealIdentity, setDealIdentity] = useState<{ title: string; market?: string | null }>();
+  const [dealIdentity, setDealIdentity] = useState<{ title: string; market?: string | null; company?: string }>();
   const [draft, setDraft] = useState(resume?.draft ?? "");
   const [attachments, setAttachments] = useState<{ file: File; id: string }[]>([]);
   const [task, setTask] = useState(resume?.task ?? "");
@@ -555,7 +555,20 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         });
     }
     if (dealId) void productApi.getDeal(dealId).then(result => {
-      if (current) setDealIdentity({ title: result.title, market: result.opportunity?.market });
+      if (!current) return;
+      const buyer = result.parties.find(party => party.role === "buyer") ??
+        result.parties.find(party => party.role !== "manufacturer");
+      const company = (buyer?.company_name ?? result.opportunity?.buyer_label)?.trim();
+      const segments = result.title.split(/\s+[·•]\s+/);
+      if (company && segments.length > 1 && segments.at(-1)?.toLocaleLowerCase() === company.toLocaleLowerCase()) {
+        segments.pop();
+      }
+      const title = segments.join(" · ");
+      setDealIdentity({
+        title,
+        market: result.opportunity?.market,
+        company: company && !title.toLocaleLowerCase().includes(company.toLocaleLowerCase()) ? company : undefined,
+      });
     }).catch(() => undefined);
     return () => {
       current = false;
@@ -833,11 +846,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       newChatControl,
     )}
     {(!empty || dealId) && <div className={styles.scope}>
-      <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
-        {dealId ? <><small>商机对话</small>{dealIdentity?.title || "当前商机"}
-          {pinnedDetails && dealIdentity?.market && <span className={styles.chatMarket}>
+      <span className={styles.scopeName}>
+        {dealId ? <>
+          {dealIdentity?.market && <span className={styles.chatMarket}>
             <span aria-hidden="true">{regionFlag(dealIdentity.market)}</span>{regionLabel(dealIdentity.market)}
-          </span>}</> : chatTitle}
+          </span>}
+          <strong className={styles.dealScopeTitle}>{dealIdentity?.title || "当前商机"}
+            {dealIdentity?.company && <> · {dealIdentity.company}</>}
+          </strong>
+        </> : <><Icon name="quote" size={16} />{chatTitle}</>}
         {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
           aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="pencil" size={15} /></button> : null}
       </span>

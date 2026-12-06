@@ -256,12 +256,7 @@ a.messageFile {
 }
 
 .scopeName { display: inline-flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
-.scopeName small {
-  padding: .14rem .4rem;
-  border-radius: .3rem;
-  background: #223951;
-  color: #c0ddff;
-}
+.dealScopeTitle { color: #edf4ff; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
 
 .panel input, .panel textarea, .homeConversation input, .homeConversation textarea {
   border: 1px solid #536981;
