@@ -42,6 +42,8 @@
 .layout[data-confirmed] > :is(.formCard, .quoteCard) { height: auto; }
 .layout[data-confirmed] .cardBody { overflow: visible; }
 
+.layout[data-single] { grid-template-columns: minmax(0, 1fr); }
+
 .formCard,
 .quoteCard {
   position: relative;

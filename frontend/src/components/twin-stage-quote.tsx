@@ -36,6 +36,8 @@ export type TwinQuoteStageProps = {
   onChanged: (data: Delivery) => void;
   onProceed: () => void;
   guided?: boolean;
+  split?: boolean;
+  onWorkflowPending?: (pending: boolean) => void;
   onShowReply?: () => void;
   chatPreview?: { revision: number; language: string };
   onPreviewGenerated?: () => void;
@@ -190,7 +192,7 @@ async function fetchQuoteLayout(dealId: string, language: string, documentId?: s
   return parseLayout(await response.json(), "");
 }
 
-export function IssuedQuotePreview({ dealId, documents }: { dealId: string; documents: Record<string, string> }) {
+export function IssuedQuotePreview({ dealId, documents, documentName }: { dealId: string; documents: Record<string, string>; documentName?: string }) {
   const languages = Object.keys(documents);
   const [language, selectLanguage] = useState(languages[0] ?? "");
   const documentId = documents[language];
@@ -210,9 +212,10 @@ export function IssuedQuotePreview({ dealId, documents }: { dealId: string; docu
   if (!documentId) return null;
   const current = result?.documentId === documentId && result.attempt === attempt ? result : undefined;
   return <PreviewPanel
+    title={documentName ? "买方确认原件" : undefined}
     languages={languages} selectedLanguage={language} preview={current?.layout ?? null}
     previewState={current ? current.layout ? "ready" : "error" : "loading"} previewError=""
-    previewIsCurrent downloadUrl={documentHref(dealId, documentId)} downloadName={`quotation-${language}.pdf`}
+    previewIsCurrent downloadUrl={documentHref(dealId, documentId)} downloadName={documentName ?? `quotation-${language}.pdf`}
     onSelectLanguage={selectLanguage} onRetry={() => retry(value => value + 1)} />;
 }
 
@@ -226,8 +229,9 @@ function PartySummary({ buyer, seller, onEdit, busy }: { buyer: string; seller: 
 
 function PreviewPanel({
   languages, selectedLanguage, preview, previewState, previewError, previewIsCurrent,
-  downloadUrl, downloadName, onSelectLanguage, onRetry, freightWarning,
+  downloadUrl, downloadName, onSelectLanguage, onRetry, freightWarning, title = "报价预览",
 }: {
+  title?: string;
   languages: string[];
   selectedLanguage: string;
   preview: QuoteLayout | null;
@@ -240,9 +244,9 @@ function PreviewPanel({
   onSelectLanguage: (language: string) => void;
   onRetry: () => void;
 }) {
-  return <aside className={styles.previewPanel} aria-label="报价预览">
+  return <aside className={styles.previewPanel} aria-label={title}>
     <header className={styles.panelHeader}>
-      <h3>报价预览</h3>
+      <h3>{title}</h3>
       <div className={styles.previewLanguages}>
         {!freightWarning && languages.length > 1 && (preview || downloadUrl) ? <Dropdown
           className={styles.previewLanguage} label="预览语言" value={selectedLanguage}
@@ -254,12 +258,12 @@ function PreviewPanel({
     <div className={styles.previewBody} aria-busy={previewState === "loading"}>
       {freightWarning ? <div className={styles.previewError} role="alert">
         <Icon name="warning" size={20} /><strong>请先核对报价运费</strong><p>{freightWarning}</p>
-      </div> : previewState === "error" ? <div className={styles.previewError} role="alert"><Icon name="warning" size={20} /><strong>无法显示报价预览</strong><p>{previewError || "暂时无法读取报价 PDF。"}</p><Button type="button" tone="quiet" onClick={onRetry}><Icon name="refresh" size={14} />重试</Button></div>
-        : previewState === "loading" ? <div className={styles.previewEmpty} role="status"><strong>正在读取报价预览…</strong></div>
+      </div> : previewState === "error" ? <div className={styles.previewError} role="alert"><Icon name="warning" size={20} /><strong>无法显示{title}</strong><p>{previewError || "暂时无法读取 PDF。"}</p><Button type="button" tone="quiet" onClick={onRetry}><Icon name="refresh" size={14} />重试</Button></div>
+        : previewState === "loading" ? <div className={styles.previewEmpty} role="status"><strong>正在读取{title}…</strong></div>
         : preview && previewIsCurrent ? <div className={styles.paperViewport}>
           {preview.pages.map((page, index) => <figure key={page.src} className={styles.paper}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={page.src} alt={`报价第 ${index + 1} 页`} width={page.width} height={page.height} />
+            <img src={page.src} alt={`${title === "报价预览" ? "报价" : title}第 ${index + 1} 页`} width={page.width} height={page.height} />
             <figcaption>{index + 1} / {preview.pages.length}</figcaption>
           </figure>)}
         </div> : <div className={styles.previewEmpty}><Icon name="file" size={22} /><strong>{preview ? "报价内容已修改" : "还没有报价预览"}</strong><span>{preview ? "请重新生成预览。" : "核对左侧内容后，点击「生成预览」。"}</span></div>}
@@ -279,7 +283,7 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
   const issueTerms = latest ? cloneTerms(latest.terms) : null;
   return <section className={styles.approvedSummary} aria-label={buyerConfirmed ? "已批准的我方报价" : "我方报价记录"}>
     <header className={styles.approvedHeader} data-confirmed={buyerConfirmed || undefined}>
-      {buyerConfirmed && <span className={handoverStyles.approvedPill}><Icon name="check" size={13} />已批准</span>}
+      {(latest || external || approvedAt) && <span className={handoverStyles.approvedPill}><Icon name="check" size={13} />已批准</span>}
       <h3>{external?.fileName ?? latest?.reference ?? "报价记录"}</h3>
       {!buyerConfirmed && (onCreateVersion
         ? <Button type="button" tone="quiet" className={styles.secondaryAction} onClick={onCreateVersion}><Icon name="plus" size={14} />创建新版本</Button>
@@ -301,7 +305,7 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
   </section>;
 }
 
-export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guided, onShowReply, chatPreview, onPreviewGenerated }: TwinQuoteStageProps) {
+export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guided, onShowReply, chatPreview, onPreviewGenerated, split, onWorkflowPending }: TwinQuoteStageProps) {
   const inputId = useId();
   const { session } = useSession();
   const [localData, setLocalData] = useState<Delivery | null>(null);
@@ -598,6 +602,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guid
     setShowFreightWarning(false);
     setSelectedLanguage(language);
     setBusy(true);
+    if (deliberate) onWorkflowPending?.(true);
     setPreviewState("loading");
     setPreviewError("");
     setError("");
@@ -617,6 +622,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guid
       setPreviewError(reason instanceof Error ? reason.message : "暂时无法生成报价 PDF。");
     } finally {
       setBusy(false);
+      if (deliberate) onWorkflowPending?.(false);
     }
   }
 
@@ -652,6 +658,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guid
   async function approve() {
     if (busy || !canReviseQuote) return;
     setBusy(true);
+    onWorkflowPending?.(true);
     setError("");
     try {
       if (!currentTerms || dirty || !offer?.draft) throw new Error("请先保存报价草稿。");
@@ -666,6 +673,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guid
       setError(apiMessage(reason, "暂时无法批准报价，请重试。"));
     } finally {
       setBusy(false);
+      onWorkflowPending?.(false);
     }
   }
 
@@ -691,15 +699,16 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guid
   const approvalReady = Boolean(!freightWarning && !termsEditable && currentTerms && !dirty
     && previewState === "ready" && previewKeyValue === currentPreviewKey && preview);
 
+  const showDraftPreview = split ? Boolean(preview && !termsEditable) : !guided || Boolean(guided && !termsEditable) || showFreightWarning || previewState === "error" || previewState === "loading";
   const actions = <footer className={styles.sharedFooter}>
-    <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus}</span>
+    <span className={styles.footerStatus} role={error || syncConflict || previewError ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus || (split && !showDraftPreview ? previewError || (showFreightWarning ? freightWarning : "") : "")}</span>
     <div className={styles.actionRow}>
       {termsEditable && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!currentTerms || busy || (!dirty && Boolean(offer?.draft))} onClick={() => void saveDraft()}>保存草稿</Button>}
       {guided && !termsEditable && <Button type="button" tone="quiet" disabled={busy || previewState === "loading"} onClick={editTerms}>编辑报价</Button>}
       {guided && approvalReady && <Button type="button" tone="quiet" disabled={busy} onClick={() => void generatePreview()}>重新生成</Button>}
       {approvalReady
-        ? <Button type="button" className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
-        : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : guided ? "保存并生成报价" : "生成预览"}</Button>}
+        ? <Button type="button" data-workflow-target className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
+        : <Button type="button" data-workflow-target className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : guided ? "保存并生成报价" : "生成预览"}</Button>}
     </div>
   </footer>;
 
@@ -714,7 +723,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guid
   const Heading = guided ? "summary" : "header";
   const screen = <section className={styles.preview} data-chat={Boolean(guided) || undefined} aria-label="我方报价">
     {editing && canReviseQuote ? <>
-      <div className={styles.layout}>
+      <div className={styles.layout} data-full-editor={!showDraftPreview || undefined}>
         {!reviewing && <section className={styles.editorPanel} aria-label="报价编辑器">
           <div className={styles.editorScroll}>
             <PartySummary buyer={offer?.buyer ?? ""} seller={offer?.seller ?? deal.manufacturer.legal_name}
@@ -794,7 +803,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guid
             </fieldset> : null}
           </div>
         </section>}
-        {(!guided || reviewing || showFreightWarning || previewState === "error" || previewState === "loading") && draftPreview}
+        {showDraftPreview && draftPreview}
       </div>
 
       {actions}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
@@ -8,7 +8,7 @@ import { ApiError, invalidateApiRead, productApi } from "@/lib/product-api/clien
 import { activeAgentChat, agentChatPositions, agentChatScope } from "@/lib/agent-chat-memory";
 import type { components } from "@/lib/generated/api";
 import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
-import { DealChatMascotSlot, GuidedDealReply, MessageAuthor } from "./guided-deal-reply";
+import { DealChatMascotSlot, GuidedDealReply, MessageAuthor, WorkflowInstruction } from "./guided-deal-reply";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { DealChatWorkflow, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { ChatDeliveryActions } from "./chat-delivery-actions";
@@ -185,7 +185,15 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onReject, 
   </>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage, pinnedDetails, dealHeadingTarget, viewedStage }: {
+function instructionStage(details?: Record<string, unknown> | null): ChatWorkflowStage | undefined {
+  const stage = details?.workflow_instruction;
+  if (stage === "quote" || stage === "buyer" || stage === "delivery") return stage;
+  if (details?.quote_preview === true) return "quote";
+  if (details?.delivery_event === "quote_issued") return "buyer";
+  if (details?.delivery_event === "buyer_confirmed") return "delivery";
+}
+
+export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage, pinnedDetails, dealHeadingTarget, viewedStage, onOpenInstruction, workflowPending, verificationReady, onBuyerProof }: {
   dealId: string | null;
   savedId?: string;
   initialDeliveryRelease?: number;
@@ -197,6 +205,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   newChatControl?: HTMLElement | null;
   renamed?: { id: string; title: string } | null;
   onRename?: (chat: { id: string; title: string }) => void;
+  onOpenInstruction?: (stage: ChatWorkflowStage, automatic?: boolean) => void;
+  workflowPending?: boolean;
+  verificationReady?: boolean;
+  onBuyerProof?: (proof: { id: string; acceptedOn: string | null } | undefined) => void;
   onViewDeal?: (section?: "delivery" | "inspection", findingId?: string) => void;
   pinnedDetails?: boolean;
   dealHeadingTarget?: HTMLElement | null;
@@ -259,6 +271,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
   const latest = useRef(0);
   const wasReplying = useRef(false);
+  const seenInstruction = useRef<number | null>(null);
+
   const hasAttachments = attachments.length > 0;
   const sendable = Boolean(draft.trim() || hasAttachments || (!reportDelay && task));
   const threadId = feed?.id;
@@ -386,12 +400,43 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const previewEvent = visibleItems?.findLast(item => item.details?.quote_preview === true);
   const previewRevision = previewEvent?.details?.revision;
   const previewLanguage = previewEvent?.details?.quote_language;
-  const chatPreview = useMemo(() => typeof previewRevision === "number" && typeof previewLanguage === "string"
-    ? { revision: previewRevision, language: previewLanguage } : undefined, [previewRevision, previewLanguage]);
+  const chatPreview = typeof previewRevision === "number" && typeof previewLanguage === "string"
+    ? { revision: previewRevision, language: previewLanguage } : undefined;
   const proofEvent = visibleItems?.findLast(item => typeof item.details?.buyer_proof_document_id === "string");
-  const proofId = proofEvent?.details?.buyer_proof_document_id;
-  const proofDate = proofEvent?.details?.buyer_proof_accepted_on;
-  const incomingProof = typeof proofId === "string" ? { id: proofId, acceptedOn: typeof proofDate === "string" ? proofDate : null } : undefined;
+  const proof = proofEvent?.details;
+  const proofId = typeof proof?.buyer_proof_document_id === "string" ? proof.buyer_proof_document_id : undefined;
+  const acceptedOn = typeof proof?.buyer_proof_accepted_on === "string" ? proof.buyer_proof_accepted_on : null;
+  const incomingProof = proofId ? { id: proofId, acceptedOn } : undefined;
+  const quoteVerification = visibleItems?.find(item => item.details?.workflow_action === "delivery.quotation_checks_verified");
+  const verificationCompleted = Boolean(delivery?.record.quotation_verified || delivery?.record.quote);
+  const latestInstruction = visibleItems?.findLast(item => item.role === "assistant" && instructionStage(item.details));
+  const instructionPosition = latestInstruction?.position ?? 0;
+  const instructionTarget = instructionStage(latestInstruction?.details);
+  const feedLoaded = Boolean(feed);
+  const reachedInstruction = instructionTarget === "quote" ? verificationCompleted
+    : instructionTarget === "buyer" ? delivery?.phase === "awaiting_buyer" || Boolean(order)
+    : instructionTarget === "delivery" ? Boolean(order) : false;
+
+  useEffect(() => { onBuyerProof?.(proofId ? { id: proofId, acceptedOn } : undefined); }, [proofId, acceptedOn, onBuyerProof]);
+  useEffect(() => {
+    if (!feedLoaded || !pinnedDetails) return;
+    if (seenInstruction.current === null) seenInstruction.current = instructionPosition;
+    else if (instructionTarget && reachedInstruction && instructionPosition > seenInstruction.current) {
+      seenInstruction.current = instructionPosition;
+      onOpenInstruction?.(instructionTarget, true);
+    }
+  }, [feedLoaded, pinnedDetails, instructionTarget, reachedInstruction, instructionPosition, onOpenInstruction]);
+  useEffect(() => {
+    if (pinnedDetails && verificationReady) onOpenInstruction?.("verification", true);
+  }, [pinnedDetails, verificationReady, onOpenInstruction]);
+  const verifyInstruction = onOpenInstruction && <div className={styles.workflowCard} data-guided-latest={verificationReady || undefined}>
+    <article className={styles.guidedReply}>
+      <MessageAuthor assistant slot={feed?.mascot_slot} deal />
+      <WorkflowInstruction complete={verificationCompleted} onOpen={() => onOpenInstruction("verification")}>
+        <strong>核验已完成，请确认</strong>请核对右侧的核验结论，确认后即可准备报价。
+      </WorkflowInstruction>
+    </article>
+  </div>;
   const showWorkflowReply = useCallback(() => {
     requestAnimationFrame(() => {
       const transcript = history.current;
@@ -415,16 +460,18 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const refreshWorkflowFeed = useCallback(() => {
     if (threadId) void productApi.getConversation(threadId).then(result => {
       setFeed(current => {
-        if (!current || current.id !== result.id || !result.items.length) return current;
+        if (!current || current.id !== result.id || !result.items.length ||
+          (current.items.at(-1)?.position ?? 0) > (result.items.at(-1)?.position ?? 0)) return current;
         const older = current.items.filter(item => item.position < result.items[0].position);
         return { ...result, items: [...older, ...result.items], next_cursor: older.length ? current.next_cursor : result.next_cursor };
       });
     }).catch(() => undefined);
   }, [threadId]);
   const deliveryRevision = delivery?.phase === "ongoing" || delivery?.phase === "completed" ? delivery.revision : undefined;
+  const workflowRevision = pinnedDetails ? delivery?.revision : deliveryRevision;
   useEffect(() => {
-    if (deliveryRevision !== undefined) refreshWorkflowFeed();
-  }, [deliveryRevision, refreshWorkflowFeed]);
+    if (!workflowPending && workflowRevision !== undefined) refreshWorkflowFeed();
+  }, [workflowPending, workflowRevision, refreshWorkflowFeed]);
   const workflowChanged = () => {
     refreshWorkflowFeed();
     onMutation?.();
@@ -649,16 +696,25 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }, [inlineWorkflow, task, showWorkflowReply]);
 
   useEffect(() => {
+    if (workflowPending && history.current) history.current.scrollTop = history.current.scrollHeight;
+  }, [workflowPending]);
+
+  useEffect(() => {
     const position = feed?.items.at(-1)?.position ?? 0;
+    if (latest.current > 0 && position > latest.current) {
+      history.current?.querySelectorAll<HTMLElement>("[data-message-position]").forEach(message => {
+        if (Number(message.dataset.messagePosition) > latest.current) message.dataset.messageNew = "";
+      });
+    }
     if (position > 0 && latest.current === 0 && resume && history.current) history.current.scrollTop = resume.scroll;
     else if (position > latest.current || (replying && !wasReplying.current)) {
       const details = feed?.items.at(-1)?.details;
-      if (inlineWorkflow && (details?.workflow_step || details?.quote_preview || details?.buyer_proof_document_id)) showWorkflowReply();
+      if (!pinnedDetails && inlineWorkflow && (details?.workflow_step || details?.quote_preview || details?.buyer_proof_document_id)) showWorkflowReply();
       else if (history.current) history.current.scrollTop = history.current.scrollHeight;
     }
     latest.current = position;
     wasReplying.current = replying;
-  }, [feed, replying, resume, inlineWorkflow, showWorkflowReply]);
+  }, [feed, replying, resume, inlineWorkflow, pinnedDetails, showWorkflowReply]);
 
   async function send(prompt?: string, quickQuestion = false) {
     if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
@@ -938,20 +994,30 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const preparationMode = (item.details?.delivery_preparation as { mode?: string } | undefined)?.mode;
         const quickTarget = item.details?.quick_section === "inspection" || preparationMode === "inspection" ? "inspection"
           : item.details?.quick_section === "delivery" || preparationMode === "dispatch" ? "delivery" : undefined;
+        const instruction = pinnedDetails && assistant && onOpenInstruction ? instructionStage(item.details) : undefined;
+        const quoteReference = item.details?.quote_preview === true ? item.details?.quote_reference : null;
+        const completeInstruction = instruction === "quote" ? quoteReference
+          ? issuedQuotes.some(quote => quote.reference === quoteReference) : Boolean(delivery?.record.quote || order)
+          : instruction === "buyer" ? Boolean(order) : instruction === "delivery" ? Boolean(delivery?.record.inputs ||
+            delivery?.record.releases?.some(batch => batch.inputs)) : false;
         return <Fragment key={item.position}>
+        {pinnedDetails && quoteVerification === item && verifyInstruction}
         {historyAttachments(item.position)}
         {verificationChecklists?.[0] === item && verificationIntro}
         <article className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}
+          data-message-position={item.position}
           data-verification-checklist={assistant && typeof item.details?.checklist_revision === "number" || undefined}>
           <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
-          <div className={item.role === "user" ? styles.mine : styles.reply}
+          <div className={item.role === "user" ? styles.mine : instruction ? styles.instructionReply : styles.reply}
             data-enquiry-created={assistant && item.details?.enquiry_created === true ? true : undefined}>
             {filename && (attachmentUrl
               ? <a className={styles.messageFile} href={attachmentUrl} target="_blank" rel="noopener noreferrer">{filename}</a>
               : <strong className={styles.messageFile}>{filename}</strong>)}
             {!assistant && typeof item.details?.task === "string" &&
               <small className={styles.taskMention}>待处理 · {item.details.task}</small>}
-            {assistant ? <ReplyBody content={item.content} details={item.details} openFinding={openFinding} dealChat={Boolean(dealId)}
+            {instruction && onOpenInstruction ? <WorkflowInstruction complete={completeInstruction} onOpen={() => onOpenInstruction(instruction)}>
+              {item.content}
+            </WorkflowInstruction> : assistant ? <ReplyBody content={item.content} details={item.details} openFinding={openFinding} dealChat={Boolean(dealId)}
               discoveries={item.position === discoveryChecklist?.position ? pendingDiscoveries : undefined}
               onTask={dealId && !replying && !reportDelay ? selected => {
                 if (newsTasks.has(selected) && delivery?.packet?.items.some(check =>
@@ -965,16 +1031,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               } : undefined} /> : item.content && <p>{item.content}</p>}
             {assistant && onViewDeal && quickTarget && <button type="button" className={styles.findingLink}
               onClick={() => onViewDeal(quickTarget)}>{quickTarget === "inspection" ? "打开验收清单" : "查看交付安排"}</button>}
-            {dealId && issuedQuote && <QuoteInHistory dealId={dealId} quote={issuedQuote} />}
-            {dealId && externalIssue && <div className={styles.orderMilestone}>
+            {!instruction && dealId && issuedQuote && <QuoteInHistory dealId={dealId} quote={issuedQuote} />}
+            {!instruction && dealId && externalIssue && <div className={styles.orderMilestone}>
               <a href={documentUrl(externalIssue)} target="_blank" rel="noreferrer">查看已批准报价</a>
             </div>}
-            {buyerEvent === item && buyerMilestone}
+            {!pinnedDetails && buyerEvent === item && buyerMilestone}
             {dealId && attachedProof && <div className={styles.orderMilestone}>
               <a href={documentUrl(attachedProof)} target="_blank" rel="noreferrer">查看买方签署文件</a>
             </div>}
-            <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal}
-              candidates={item.position === discoveryChecklist?.position ? candidates : undefined} />
+            {!instruction && <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal}
+              candidates={item.position === discoveryChecklist?.position ? candidates : undefined} />}
             {stageReply === item && stageActions}
             {showFollowup && <div className={styles.replyActions}>
               {followupReviewControls(inlineDocument, reviewTask)}
@@ -1010,12 +1076,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         </Fragment>;
       })}
       {historyAttachments()}
+      {pinnedDetails && verificationReady && !quoteVerification && verifyInstruction}
       {!discoveryChecklist && delivery?.phase === "review" && !delivery.record.quotation_verified && verificationIntro}
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!stageReply && stageActions}
       <DealChatMascotSlot.Provider value={feed?.mascot_slot}>
         {inlineWorkflow && (workflowFooter || pinnedDetails) && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
-          footer={workflowFooter} initialStage={initialWorkflowStage} pinnedDetails={pinnedDetails} releaseNumber={releaseNumber} onOpenDelivery={section => onViewDeal?.(section ?? "delivery")}
+          footer={workflowFooter} initialStage={initialWorkflowStage} pinnedDetails={pinnedDetails} hasDeliveryInstruction={Boolean(buyerEvent)} releaseNumber={releaseNumber} onOpenDelivery={section => onViewDeal?.(section ?? "delivery")}
           preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply}
           onShowVerification={showVerification} />}
 
@@ -1024,7 +1091,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         </div>}
       </DealChatMascotSlot.Provider>
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
-      {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
+      {(replying || workflowPending) && <div className={styles.message} role="status" aria-label="知球正在回复">
         <MessageAuthor assistant slot={feed?.mascot_slot} deal={Boolean(dealId)} />
         <div className={`${styles.reply} ${styles.typing}`} aria-hidden="true"><i /><i /><i /></div>
       </div>}

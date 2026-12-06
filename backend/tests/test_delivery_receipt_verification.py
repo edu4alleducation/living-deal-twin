@@ -393,8 +393,8 @@ def test_buyer_acceptance_checks_the_roles_of_optional_documents(webhooks, monke
         deal = start_order(db)
         deal.commercial_stage = "preparing_quote"
         deal.delivery = {"quote": {"actor": str(deal.created_by), "at": "2026-12-02T09:00:00+08:00"}}
-        unrelated = attach(db, deal, "compliance-report.pdf", _text_pdf(["Equipment Declaration", f"Buyer: {BUYER}"]))
-        order = attach(db, deal, "order.pdf", singapore_pdfs["buyer-acceptance"])
+        unrelated = attach(db, deal, "compliance-report.pdf", _text_pdf(["Equipment Declaration", f"Buyer: {BUYER}"]), review_state="pending")
+        order = attach(db, deal, "order.pdf", singapore_pdfs["buyer-acceptance"], review_state="pending")
         quote = attach(db, deal, "quote.pdf", _text_pdf(["Commercial Quotation", f"Buyer: {BUYER}", "Quotation no: Q-077"]))
         revision = deal.revision
 
@@ -404,17 +404,30 @@ def test_buyer_acceptance_checks_the_roles_of_optional_documents(webhooks, monke
     })
     assert rejected.status_code == 422
     assert client.get(ROUTE).json()["phase"] == "awaiting_buyer"
+    with sessions() as db:
+        assert db.get(EvidenceDocument, unrelated).review_state == "pending"
     rejected_quote = client.post(f"{ROUTE}/decision", json={
         **decision, "quotation_document_id": str(order),
     })
     assert rejected_quote.status_code == 422
 
+    thread = client.post("/api/v1/chat/conversations", json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()["id"]
     accepted = client.post(f"{ROUTE}/decision", json={
         **decision, "confirmation_document_id": str(order), "quotation_document_id": str(quote),
     })
     assert accepted.status_code == 200, accepted.json()
     assert accepted.json()["record"]["order"]["quotation_document_id"] == str(quote)
     assert accepted.json()["record"]["order"]["confirmation_document_id"] == str(order)
+
+    with sessions() as db:
+        assert db.get(EvidenceDocument, order).review_state == "accepted"
+    repeated = client.post(f"{ROUTE}/decision", json={
+        **decision, "confirmation_document_id": str(order), "quotation_document_id": str(quote),
+    })
+    assert repeated.status_code == 200
+    items = client.get(f"/api/v1/chat/conversations/{thread}").json()["items"]
+    assert [item["role"] for item in items[-2:]] == ["user", "assistant"]
+    assert items[-1]["details"]["workflow_instruction"] == "delivery"
 
 
 @pytest.mark.parametrize("review_state", ["pending", "accepted", "rejected"])

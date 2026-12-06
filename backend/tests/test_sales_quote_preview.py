@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from uuid import uuid4
 
@@ -29,6 +30,18 @@ def test_preview_renders_the_real_pdf_and_preserves_page_geometry():
     with pytest.raises(APIError) as error:
         sales_quote_preview.page_png(data, 1)
     assert error.value.status_code == 404
+
+
+def test_preview_layout_and_page_rendering_can_share_a_process():
+    def render(index):
+        data = _text_pdf([f"Quotation {index}", "Quantity: 2"])
+        if index % 2:
+            return sales_quote_preview.page_png(data, 0).startswith(b"\x89PNG")
+        result = sales_quote_preview.layout(data, SYNTHETIC_DEAL_ID, "en", index, str(index), "/quote.pdf")
+        return len(result["pages"]) == 1
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        assert all(pool.map(render, range(12)))
 
 
 def test_uploaded_pdf_preview_is_scoped_and_does_not_require_approval(webhooks):
@@ -161,7 +174,11 @@ def test_generated_previews_and_feishu_buyer_proof_share_the_deal_chat(webhooks,
     for key in ("generate", "generate", "regenerate"):
         response = client.post(path, json={"base_revision": revision}, headers={"Idempotency-Key": key})
         assert response.status_code == 200, response.text
-    messages = [item for item in client.get(f"{origin}/{thread}").json()["items"] if item["details"].get("quote_preview")]
+    items = client.get(f"{origin}/{thread}").json()["items"]
+    messages = [item for item in items if item["details"].get("quote_preview")]
+    actions = [item for item in items if item["details"].get("workflow_action") == "quote_preview"]
+    assert len(actions) == 2 and all(item["role"] == "user" for item in actions)
+    assert all(action["position"] < reply["position"] for action, reply in zip(actions, messages))
     assert ["已生成" in item["content"] for item in messages] == [True, False]
     assert "已重新生成" in messages[-1]["content"]
     assert "EUR 16,400.00" in messages[-1]["content"]

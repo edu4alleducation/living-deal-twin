@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
 
+import { IssuedQuotePreview } from "./twin-stage-quote";
 import { GuidedDealReply } from "./guided-deal-reply";
 
 import { Button, Icon } from "./ui";
@@ -27,6 +28,8 @@ export type TwinBuyerStageProps = {
   onProceed: () => void;
   quotation?: QuotationReference | null;
   guided?: boolean;
+  split?: boolean;
+  onWorkflowPending?: (pending: boolean) => void;
   onShowReply?: () => void;
   incomingProof?: { id: string; acceptedOn: string | null };
 };
@@ -310,7 +313,7 @@ function DocumentPicker({
     <legend className={styles.documentLegend}><span>{title}</span><span className={styles.requiredMark} aria-label="必填">*</span></legend>
     <p className={styles.documentHint}>{hint}</p>
     <div className={styles.documentActions}>
-      <button type="button" className={styles.documentAction} disabled={!canEdit || busy} onClick={() => fileInput.current?.click()}><Icon name="upload" size={15} />{uploadSource === "local" ? "上传中…" : "上传本地文件"}</button>
+      <button type="button" data-workflow-target={!selected ? "" : undefined} className={styles.documentAction} disabled={!canEdit || busy} onClick={() => fileInput.current?.click()}><Icon name="upload" size={15} />{uploadSource === "local" ? "上传中…" : "上传本地文件"}</button>
       <button type="button" className={styles.documentAction} disabled={!canEdit || busy} aria-expanded={listOpen} aria-controls={listId} onClick={() => { setListOpen(current => !current); onLoadWorkspace(); }}><Icon name="file" size={15} />{uploadSource === "workspace" ? "处理中…" : "从工作区选择"}</button>
     </div>
     {listOpen ? <div id={listId} className={styles.workspaceList} role="listbox" aria-label={`${title}可选工作区文档`}>
@@ -348,7 +351,7 @@ function ConfirmationSummary({ dealId, record, quotation }: { dealId: string; re
   </section>;
 }
 
-export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quotation, guided, onShowReply, incomingProof }: TwinBuyerStageProps) {
+export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quotation, guided, onShowReply, incomingProof, split, onWorkflowPending }: TwinBuyerStageProps) {
   const formId = useId();
   const { session } = useSession();
   const revisionRef = useRef(data.revision);
@@ -461,14 +464,14 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
       const job = await waitForUpload(accepted.job_id);
       if (!job.document_id) throw new ApiError(422, "file_document_missing", "文件已处理，但暂未生成商机文件，请稍后刷新。");
       await refreshDelivery();
-      return { id: job.document_id, name: file.name, detail: job.status === "needs_review" ? "已上传 · 待复核" : "已上传", source } satisfies SelectedDocument;
+      return { id: job.document_id, name: file.name, detail: job.status === "needs_review" && !split ? "已上传 · 待复核" : "已上传", source } satisfies SelectedDocument;
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== "duplicate_document") throw error;
       const { document_id: id, review_state: reviewState } = error.details;
       if (reviewState === "rejected") throw new ApiError(422, "confirmation_document_rejected", "此文件已被拒绝，请上传更正后的确认文件。");
       if (typeof id !== "string" || (reviewState !== "accepted" && reviewState !== "pending")) throw error;
       await refreshDelivery();
-      return { id, name: file.name, detail: reviewState === "pending" ? "已上传 · 待复核" : "本商机文件 · 已审核", source } satisfies SelectedDocument;
+      return { id, name: file.name, detail: reviewState === "pending" ? split ? "已上传" : "已上传 · 待复核" : "本商机文件 · 已审核", source } satisfies SelectedDocument;
     }
   }
 
@@ -549,6 +552,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
     event.preventDefault();
     if (!formCanEdit || !confirmationDocument || (guided && needsReview)) return;
     setBusy(true);
+    onWorkflowPending?.(true);
     setSubmitError("");
     try {
       const result = await productApi.decideDelivery(deal.id, {
@@ -573,6 +577,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
       setSubmitError(apiMessage(reason, "暂时无法记录买方接受，请重试。"));
     } finally {
       setBusy(false);
+      onWorkflowPending?.(false);
     }
   }
 
@@ -587,6 +592,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
     setDraft(next);
     persistDraft(next);
     setSaveStatus("");
+    setSubmitError("");
     setReturnReason(null);
     if (document) {
       setReturnedProof(false);
@@ -598,7 +604,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
         {submitError ? <span className={styles.saveStatus} role="alert" aria-live="polite">{submitError}</span> : saveStatus ? <span className={styles.saveStatus} role="status" aria-live="polite">{saveStatus}</span> : null}
         <div className={styles.actionRow}>
           <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!formCanEdit} onClick={handleSaveDraft}>保存草稿</Button>
-          <Button type="submit" form={`${formId}-form`} className={handoverStyles.handover} disabled={!formCanEdit || !confirmationDocument || Boolean(guided && needsReview)}>{busy ? "正在处理…" : "确认接受，进入交付"}</Button>
+          <Button type="submit" data-workflow-target={confirmationDocument ? "" : undefined} form={`${formId}-form`} className={handoverStyles.handover} disabled={!formCanEdit || !confirmationDocument || Boolean(guided && needsReview)}>{busy ? "正在处理…" : "确认接受，进入交付"}</Button>
         </div>
       </footer>;
 
@@ -656,15 +662,17 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
       </GuidedDealReply>}
     </form>
   </section>;
+  const previewDocument = showSummary ? orderDocument : confirmationDocument;
   return <section className={styles.preview} aria-labelledby={`${formId}-title`}>
     <h2 id={`${formId}-title`} className="sr-only">买方确认</h2>
     <form id={`${formId}-form`} className={styles.confirmationForm} onSubmit={event => void handleSubmit(event)}>
-      <div className={styles.layout} data-confirmed={showSummary || undefined}>
+      <div className={styles.layout} data-confirmed={showSummary || undefined} data-single={split && !previewDocument || undefined}>
         {showSummary ? summary : <section className={styles.formCard} aria-labelledby={`${formId}-form-heading`}>
           <header className={styles.sectionHeading}><div><h3 id={`${formId}-form-heading`}>接受信息</h3></div></header>
           <div className={styles.cardBody}>{documentPicker}{dateField}</div>
         </section>}
-        <QuoteCard quotation={displayedQuotation} />
+        {split ? previewDocument && <IssuedQuotePreview key={previewDocument.id} dealId={deal.id}
+          documents={{ en: previewDocument.id }} documentName={previewDocument.name} /> : <QuoteCard quotation={displayedQuotation} />}
       </div>
       {!showSummary && actions}
     </form>

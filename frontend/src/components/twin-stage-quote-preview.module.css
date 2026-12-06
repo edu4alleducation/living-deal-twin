@@ -18,6 +18,8 @@
   padding: 8px;
 }
 
+.layout[data-full-editor] { grid-template-columns: minmax(0, 1fr); }
+
 .editorPanel,
 .previewPanel {
   position: relative;
@@ -617,11 +619,9 @@
 .approvedHeader {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 8px;
 }
-
-.approvedHeader[data-confirmed] { flex-direction: column; }
 
 .pendingMark {
   color: #a9c0d5;

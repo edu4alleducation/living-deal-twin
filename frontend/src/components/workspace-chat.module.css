@@ -573,3 +573,32 @@ a.messageFile {
   color: #eaf3fd;
 }
 .composer .quickMenu button:hover:enabled, .composer .quickMenu button:focus-visible { background: #294764; }
+
+.workflowInstruction {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .65rem;
+  border: 1px solid #466784;
+  border-radius: .65rem;
+  padding: .75rem .9rem;
+  background: #17283a;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+
+.instructionReply { min-width: 0; }
+.workflowInstruction strong { display: block; margin-bottom: .3rem; }
+.workflowInstruction:is(:hover, :focus-visible) { border-color: #83bce6; }
+.instructionAction { align-self: flex-end; display: inline-flex; align-items: center; gap: .4rem; color: #b4cee6; font-size: .85em; }
+.instructionComplete { border: 1px solid #385d51; border-radius: 999px; padding: .1rem .5rem; color: #a5dac0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .message[data-message-new] { animation: message-arrival .23s ease-out both; }
+  @keyframes message-arrival {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}

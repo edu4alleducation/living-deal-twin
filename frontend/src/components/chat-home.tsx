@@ -103,6 +103,15 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   const [deliveryRelease, setDeliveryRelease] = useState<{ dealId: string; number: number }>();
   const [overviewOpen, setOverviewOpen] = useState<DealPaneRequest | null>(null);
   const requestSequence = useRef(0);
+  const details = useRef<HTMLDivElement>(null);
+  const [workflowPending, setWorkflowPending] = useState(false);
+  const [verificationReady, setVerificationReady] = useState(false);
+  const [buyerProof, setBuyerProof] = useState<{ id: string; acceptedOn: string | null }>();
+  const openInstruction = useCallback((stage: ChatWorkflowStage, automatic = false) => {
+    if (automatic && details.current?.contains(document.activeElement) &&
+      document.activeElement?.matches("input, textarea, select, [contenteditable=true]")) return;
+    setOverviewOpen({ stage, automatic, sequence: ++requestSequence.current });
+  }, [setOverviewOpen]);
   const [dealTools, setDealTools] = useState<HTMLDivElement | null>(null);
   const [dealHeading, setDealHeading] = useState<HTMLDivElement | null>(null);
   const [visibleStage, setVisibleStage] = useState<{ dealId: string; stage: ChatWorkflowStage }>();
@@ -220,11 +229,11 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
 
   const viewDeal = useCallback((section?: DealPaneRequest["section"], findingId?: string) => {
     setOverviewOpen({ section, findingId, sequence: ++requestSequence.current });
-  }, []);
+  }, [setOverviewOpen]);
   const returnToChat = useCallback((number?: number) => {
     if (dealId && typeof number === "number") setDeliveryRelease({ dealId, number });
     requestAnimationFrame(() => composer.current?.querySelector("textarea")?.focus({ preventScroll: true }));
-  }, [dealId]);
+  }, [dealId, setDeliveryRelease]);
 
   return <div className={styles.page} data-deal-chat={dealId ? "" : undefined} data-drawer-open={drawerOpen}
     data-split={split || undefined}
@@ -263,7 +272,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
           initialDeliveryRelease={deliveryRelease && deliveryRelease.dealId === dealId ? deliveryRelease.number : workflowRelease}
           newChatControl={intake ? null : newChatControl}
           renamed={renamed} onRename={setRenameTarget} onViewDeal={viewDeal} pinnedDetails={split}
-          dealHeadingTarget={dealHeading} viewedStage={visibleStage?.dealId === dealId ? visibleStage?.stage : undefined}
+          dealHeadingTarget={dealHeading} onOpenInstruction={openInstruction} workflowPending={workflowPending} verificationReady={verificationReady} onBuyerProof={setBuyerProof} viewedStage={visibleStage?.dealId === dealId ? visibleStage?.stage : undefined}
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
           onRestart={restart}
           onMutation={retry}
@@ -280,9 +289,9 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
           </div>} />
       </div>
     </div>
-    {split && dealId && <div className={styles.detailSlot} inert={drawerOpen}>
+    {split && dealId && <div className={styles.detailSlot} ref={details} inert={drawerOpen}>
       <PinnedDealDetails id={dealId} toolsTarget={dealTools} request={overviewOpen} release={deliveryRelease?.dealId === dealId ? deliveryRelease.number : workflowRelease}
-        onReturnToChat={returnToChat} onStageChange={showStage}
+        onReturnToChat={returnToChat} onStageChange={showStage} incomingProof={buyerProof} onWorkflowPending={setWorkflowPending} onVerificationReady={setVerificationReady}
         onSelectRelease={number => setDeliveryRelease({ dealId, number })} />
     </div>}
     {split && drawerOpen && <button type="button" className={styles.detailShade} aria-label="关闭对话列表" tabIndex={-1}

@@ -26,6 +26,7 @@ export type TwinVerificationStageProps = {
   onAskAgent: () => void;
   onProceed: () => void;
   job?: Job | null;
+  onWorkflowPending?: (pending: boolean) => void;
   stacked?: boolean;
   progressTarget?: HTMLSpanElement | null;
   findingFocus?: { id: string; sequence: number };
@@ -46,12 +47,12 @@ function errorText(error: unknown) {
   return error instanceof ApiError ? error.message : "确认核验未能完成，请重试。";
 }
 
-function activeJob(job: Job | null | undefined, deal: DealDetail) {
+export function activeVerificationJob(job: Job | null | undefined, deal: DealDetail) {
   const statuses = new Set<Job["status"]>(["queued", "running", "needs_review"]);
   return Boolean((job && statuses.has(job.status)) || deal.active_jobs.some(item => statuses.has(item.status)));
 }
 
-export function TwinVerificationStage({ deal, state, sectionProps, selected, onSelect, onAskAgent, onProceed, job = null, stacked, progressTarget, findingFocus }: TwinVerificationStageProps) {
+export function TwinVerificationStage({ deal, state, sectionProps, selected, onSelect, onAskAgent, onProceed, job = null, stacked, progressTarget, findingFocus, onWorkflowPending }: TwinVerificationStageProps) {
   const panelRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const panelHeadingId = useId();
@@ -95,7 +96,7 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
   const pending = counts.pendingRequirements + counts.pendingRisks + counts.pendingCompliance;
   const denominator = Math.max(total, pending);
   const checked = denominator - pending;
-  const hasActiveJob = activeJob(job, deal);
+  const hasActiveJob = activeVerificationJob(job, deal);
   const hasPermission = deal.status === "active" && sectionProps.capabilities.includes("deal_write") && deal.allowed_commands.includes("edit");
   const blocked = !data || !hasPermission || hasActiveJob || Boolean(data.blockers.length || data.screening_hold);
   const canViewQuote = signed && Boolean(data && !data.blockers.length && !data.screening_hold) && !hasActiveJob;
@@ -106,6 +107,7 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
     if (canViewQuote) { onProceed(); return; }
     if (blocked || busy || !data) return;
     setBusy(true);
+    onWorkflowPending?.(true);
     setError("");
     try {
       const updated = await productApi.verifySellerQuoteChecks(deal.id, data.revision);
@@ -115,11 +117,13 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
       setError(errorText(reason));
     } finally {
       setBusy(false);
+      onWorkflowPending?.(false);
     }
   }
 
   const readyAction = (!blocked || canViewQuote) && <div className={stacked ? styles.orbitAction : styles.verificationFooter}>
-    <button type="button" className={`product-button ${handoverStyles.handover}`}
+    <button type="button" data-workflow-target
+      className={`product-button ${handoverStyles.handover}`}
       disabled={busy} onClick={() => void verify()}>
       {busy ? "正在确认…" : canViewQuote ? "核验已确认 · 查看报价" : "确认核验，进入报价"}
     </button>

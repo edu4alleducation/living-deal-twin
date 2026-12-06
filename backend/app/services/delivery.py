@@ -1178,7 +1178,7 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 "delivery.quotation_checks_verified": "核验已确认。请核对报价信息并生成 PDF。",
                 "delivery.quote_approved": "报价已批准。收到买方签署的报价或采购订单后，请上传确认文件。",
                 "delivery.sales_quote_issued": "新版报价已批准。请上传与当前报价对应的买方确认文件。",
-                "delivery.buyer_confirmed": "已登记买方接受。请填写验收与运输信息，安排交付。",
+                "delivery.buyer_confirmed": "已登记买方接受。请核对验收、发运和到货时间，再确认交付安排。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
                 "delivery.actual_recorded": "实际交付进度已记录。",
                 "delivery.eta_updated": receipt.text or "承运方预计到货时间已更新。",
@@ -1192,7 +1192,7 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                     else "已确认全部实际交付里程碑并完成交付。"
                 ),
             }[kind]
-            if kind in {"delivery.buyer_confirmed", "delivery.inputs_updated"} and receipt.text:
+            if kind == "delivery.inputs_updated" and receipt.text:
                 message = f"{message}\n{receipt.text}"
             if kind == "delivery.actual_recorded" and chat_details:
                 message = f"{chat_details['actual_summary']}。{chat_details.get('follow_up', '')}"
@@ -1218,6 +1218,25 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                         "delivery_event": "quote_issued",
                         "quote_reference": record.sales_offers[-1].reference,
                     }
+            user_action = {
+                "delivery.quotation_checks_verified": "我已确认核验。",
+                "delivery.quote_approved": "我已批准报价。",
+                "delivery.sales_quote_issued": "我已批准报价。",
+                "delivery.buyer_confirmed": "我已确认买方接受。",
+                "delivery.inputs_updated": "我已提交交付安排。",
+                "delivery.actual_recorded": (chat_details or {}).get("actual_summary"),
+                "delivery.completed": "我已确认完成交付。",
+            }.get(kind)
+            if user_action:
+                db.add(ConversationMessage(
+                    conversation_id=thread, role="user", author_id=receipt.actor,
+                    content=user_action, request_key=f"web:delivery-action:{deal.revision}:{kind}",
+                    details={"workflow_action": kind, "revision": deal.revision},
+                ))
+                db.flush()
+            if kind in {"delivery.quotation_checks_verified", "delivery.quote_approved",
+                        "delivery.sales_quote_issued", "delivery.buyer_confirmed"}:
+                event_details["workflow_instruction"] = stage
             db.add(ConversationMessage(
                 conversation_id=thread, role="assistant", content=message,
                 request_key=f"web:delivery:{deal.revision}:{kind}",
@@ -1514,14 +1533,27 @@ def decide_quote(
 
         if confirmation_document_id:
             document = reviewed_document(db, deal, confirmation_document_id)
+            pending = document is None and settings is not None
+            if pending:
+                document = db.scalar(select(EvidenceDocument).where(
+                    EvidenceDocument.id == confirmation_document_id,
+                    EvidenceDocument.workspace_id == deal.workspace_id,
+                    EvidenceDocument.deal_id == deal.id,
+                    EvidenceDocument.review_state == "pending",
+                ))
             if document is None:
-                raise APIError(422, "confirmation_document_unavailable", "请选择本商机已核对的采购确认文件。")
+                raise APIError(422, "confirmation_document_unavailable", "请选择本商机的采购确认文件。")
             if settings:
                 order_scope = verify_order_document(db, deal, document, settings)
                 if issued and quotation_document_id in issued.documents.values():
                     offered = {line.sku.upper(): line.quantity for line in issued.terms.lines}
                     if {model.upper(): qty for model, qty in order_scope.quantities.items()} != offered:
                         raise APIError(422, "quote_order_scope_mismatch", "买方确认单的型号或数量与已批准报价不一致。")
+                if pending:
+                    from app.services.mutations import review_pdf
+
+                    review_pdf(db, identity, deal.id, document.id, deal.revision, "accept", None, None,
+                               review_reason="团队确认买方接受时核对原件。", settings=settings, commit=False)
                 record.releases = [
                     DeliveryRelease(number=number, items={model.upper(): qty for model, qty in items.items()})
                     for number, items in enumerate(order_scope.releases, start=1)

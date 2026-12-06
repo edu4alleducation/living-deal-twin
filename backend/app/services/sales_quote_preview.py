@@ -2,6 +2,7 @@
 
 from io import BytesIO
 from math import ceil
+from threading import Lock
 from urllib.parse import quote, urlencode
 from uuid import UUID
 
@@ -13,6 +14,10 @@ from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services import delivery, sales_quotes
 from app.services.documents import PrivateStorage
+
+
+# PDFium shares native font and document state across requests within each process.
+_PDFIUM_LOCK = Lock()
 
 
 def source(db, identity, settings, deal, language, document_id=None):
@@ -49,7 +54,7 @@ def layout(data: bytes, deal_id: UUID, language: str, revision: int, reference: 
     if document_id:
         query["document_id"] = str(document_id)
     try:
-        with pdfium.PdfDocument(data) as document:
+        with _PDFIUM_LOCK, pdfium.PdfDocument(data) as document:
             if not 0 < len(document) <= 24:
                 raise APIError(422, "invalid_pdf", "请选择不超过 24 页的 PDF。")
             for index in range(len(document)):
@@ -70,7 +75,7 @@ def layout(data: bytes, deal_id: UUID, language: str, revision: int, reference: 
 
 def page_png(data: bytes, index: int) -> bytes:
     try:
-        with pdfium.PdfDocument(data) as document:
+        with _PDFIUM_LOCK, pdfium.PdfDocument(data) as document:
             if index < 0 or index >= min(len(document), 24):
                 raise APIError(404, "not_found", "PDF page not found")
             page = document[index]

@@ -26,7 +26,7 @@ export function chatWorkflowStage(value: string | null): ChatWorkflowStage | und
   return value === "verification" || value === "quote" || value === "buyer" || value === "delivery" ? value : undefined;
 }
 
-export function DealChatWorkflow({ dealId, state, footer, initialStage, preview, incomingProof, onChange, onShowReply, onShowVerification, onOpenDelivery, pinnedDetails, releaseNumber }: {
+export function DealChatWorkflow({ dealId, state, footer, initialStage, preview, incomingProof, onChange, onShowReply, onShowVerification, onOpenDelivery, pinnedDetails, releaseNumber, hasDeliveryInstruction }: {
   dealId: string;
   state: ReturnType<typeof useDeliveryCase>;
   footer: HTMLSpanElement | null;
@@ -38,6 +38,7 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
   onShowVerification: () => void;
   onOpenDelivery: (section?: "delivery" | "inspection") => void;
   pinnedDetails?: boolean;
+  hasDeliveryInstruction?: boolean;
   releaseNumber?: number;
 }) {
   const { session } = useSession();
@@ -59,19 +60,19 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
   const canWriteCommercial = canWrite && !delivered && !data?.blockers.length && data?.phase !== "rejected";
   const canConfirmVerification = canWriteCommercial && !data?.screening_hold && !quoteReached;
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || pinnedDetails) return;
     if (stage === "verification" && !canConfirmVerification) onShowVerification();
     else onShowReply();
-  }, [stage, data?.phase, loaded, canConfirmVerification, onShowReply, onShowVerification]);
+  }, [stage, data?.phase, loaded, canConfirmVerification, onShowReply, onShowVerification, pinnedDetails]);
 
   useEffect(() => {
-    if (stage === "delivery") return;
+    if (stage === "delivery" || pinnedDetails) return;
     let current = true;
     void productApi.getDeal(dealId).then(result => {
       if (current) { setDeal(result); setError(""); }
     }).catch(() => { if (current) setError("暂时无法读取商机。"); });
     return () => { current = false; };
-  }, [dealId, data?.revision, readAttempt, stage]);
+  }, [dealId, data?.revision, readAttempt, stage, pinnedDetails]);
 
   function changed(updated?: Case) {
     if (updated) state.setData(updated);
@@ -93,6 +94,7 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
     } finally { setBusy(false); }
   }
 
+  if (pinnedDetails && stage !== "delivery") return null;
   if (!data || (!deal && stage !== "delivery")) return error ? <p role="alert">{error} <Button type="button" onClick={() => setReadAttempt(value => value + 1)}>重试</Button></p> : null;
   if (data.phase === "rejected") return null;
   const panelContext = deal && { deal, guided: true, onChanged: changed, onShowReply };
@@ -125,7 +127,7 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
       chatPreview={preview} onPreviewGenerated={changed} onProceed={() => navigate()} />}
     {stage === "buyer" && panelContext && <TwinBuyerStage {...panelContext} data={data} canEdit={canWriteCommercial} incomingProof={incomingProof}
       onProceed={() => navigate()} />}
-    {stage === "delivery" && <GuidedDealReply title={complete ? "交付已完成" : scheduleNeedsConfirmation ? "验收安排待确认" : planned ? "交付进行中" : "可以开始安排交付"}
+    {stage === "delivery" && (!pinnedDetails || !hasDeliveryInstruction || planned || complete) && <GuidedDealReply title={complete ? "交付已完成" : scheduleNeedsConfirmation ? "验收安排待确认" : planned ? "交付进行中" : "可以开始安排交付"}
       guidance={pinnedDetails ? guidance : complete ? "可以查看本单的交付记录。" : planned ? "打开交付查看当前安排和下一步。" : "买方已确认，可以查看并确认交付安排。"}>
       {pinnedDetails && assignment && <dl className={styles.deliverySummary}>
         <dt>验收</dt><dd>{time(assignment.slot.start)}–{time(assignment.test_end)}</dd>

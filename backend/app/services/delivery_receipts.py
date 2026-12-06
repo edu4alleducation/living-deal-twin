@@ -448,7 +448,7 @@ def verify_order_document(db: Session, deal: Deal, document: EvidenceDocument, s
     scope = _order_scope([line.casefold() for line in lines], buyer) if buyer else None
     if scope is None:
         raise APIError(422, "delivery_order_scope_required",
-                       "请选择可核对本商机买方、订单号、型号和数量的已审核买方确认单。")
+                       "请选择可核对本商机买方、订单号、型号和数量的买方确认单。")
     return replace(scope, delivery_parties=parse_delivery_parties("\n".join(lines)))
 
 

@@ -578,6 +578,7 @@ def review_pdf(
     idempotency_key: str | None = None,
     review_reason: str | None = None,
     settings: Settings | None = None,
+    commit: bool = True,
 ) -> UpdatedTwin:
     deal = lock_deal(db, identity, deal_id)
     digest = _digest(str(document_id), base_revision, decision, reference_id, units, review_reason)
@@ -658,7 +659,7 @@ def review_pdf(
             db, settings or get_settings(), deal.workspace_id, deal.id, deal.revision,
             f"{'packing' if packing_review else 'measurement'}_review_{doc.review_state}",
         )
-    return _record_job(db, deal, identity, "review", idempotency_key, digest, "succeeded", doc.id)
+    return _record_job(db, deal, identity, "review", idempotency_key, digest, "succeeded", doc.id, commit=commit)
 
 
 def refresh(

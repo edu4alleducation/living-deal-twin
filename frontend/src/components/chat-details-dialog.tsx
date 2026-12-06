@@ -57,14 +57,19 @@ export function ChatTitleDialog({ target, onClose, onSave }: {
 export type DealPaneRequest = {
   section?: "delivery" | "inspection";
   findingId?: string;
+  stage?: ChatWorkflowStage;
+  automatic?: boolean;
   sequence: number;
 };
 
-export function PinnedDealDetails({ id, request, release, toolsTarget, onReturnToChat, onStageChange, onSelectRelease }: {
+export function PinnedDealDetails({ id, request, release, toolsTarget, onReturnToChat, onStageChange, onSelectRelease, onWorkflowPending, incomingProof, onVerificationReady }: {
+  onWorkflowPending: (pending: boolean) => void;
+  onVerificationReady: (ready: boolean) => void;
+  incomingProof?: { id: string; acceptedOn: string | null };
   id: string; request: DealPaneRequest | null; release?: number; toolsTarget: HTMLElement | null; onReturnToChat: (release?: number) => void; onStageChange: (stage: ChatWorkflowStage) => void; onSelectRelease: (number: number) => void;
 }) {
   return <aside className={styles.pinnedDetails} id="chat-deal-details" aria-label="商机详情">
-    <DealDetail key={id} dealId={id} embedded pinned toolsTarget={toolsTarget} request={request} initialRelease={release} onReturnToChat={onReturnToChat} onStageChange={onStageChange} onSelectRelease={onSelectRelease} />
+    <DealDetail key={id} dealId={id} embedded pinned toolsTarget={toolsTarget} request={request} initialRelease={release} onReturnToChat={onReturnToChat} onStageChange={onStageChange} onSelectRelease={onSelectRelease} onWorkflowPending={onWorkflowPending} incomingProof={incomingProof} onVerificationReady={onVerificationReady} />
   </aside>;
 }
 

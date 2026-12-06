@@ -196,31 +196,37 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
       <h3>待采纳</h3>
       <p className={styles.discoveryHint}>采纳后，此线索将保存到工作区合规库，并加入本商机待处理。</p>
     </header>
-    {Array.from(groups, ([key, group]) => <article className={styles.discoveryCard} key={key}>
-      <header className={styles.discoveryHeading}>
-        <h4 className={styles.discoveryTopic}>{group.topic}</h4>
-        {group.jurisdiction && <span>{regionLabel(group.jurisdiction)}</span>}
-      </header>
-      {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
-        <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
-        {entry.documents.length > 0 && <p>待核对资料 · {entry.documents.join("、")}</p>}
-        {entry.detail && <details className={styles.taskDetails}><summary>查看来源摘录</summary><p>{entry.detail}</p></details>}
-        {onDecision && <div className={styles.replyActions}>
-          <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳</button>
-          <button type="button" disabled={disabled} onClick={() => setDismissal({ id: entry.id, reason: "" })}>略过</button>
-        </div>}
-        {onDecision && dismissal?.id === entry.id && <form className={styles.replyActions} onSubmit={event => {
-          event.preventDefault();
-          onDecision(entry.id, "dismiss", dismissal.reason.trim() || undefined);
-          setDismissal(undefined);
-        }}>
-          <input aria-label="略过原因（选填）" placeholder="略过原因（选填）" value={dismissal.reason}
-            maxLength={500} onChange={event => setDismissal({ id: entry.id, reason: event.target.value })} />
-          <button type="submit" disabled={disabled}>确认略过</button>
-          <button type="button" onClick={() => setDismissal(undefined)}>取消</button>
-        </form>}
-      </div>)}
-    </article>)}
+    {Array.from(groups, ([key, group]) => {
+      const redundantTopic = group.entries.every(entry => entry.label.toLowerCase().includes(group.topic.toLowerCase()));
+      return <article className={styles.discoveryCard} key={key}>
+        {!redundantTopic && <header className={styles.discoveryHeading}>
+          <h4 className={styles.discoveryTopic}>{group.topic}</h4>
+          {group.jurisdiction && <span>{regionLabel(group.jurisdiction)}</span>}
+        </header>}
+        {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
+          <div className={styles.discoveryHeading}>
+            <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
+            {redundantTopic && group.jurisdiction && <span>{regionLabel(group.jurisdiction)}</span>}
+          </div>
+          {entry.documents.length > 0 && <p>待核对资料 · {entry.documents.join("、")}</p>}
+          {entry.detail && <details className={styles.taskDetails}><summary>查看来源摘录</summary><p>{entry.detail}</p></details>}
+          {onDecision && <div className={styles.replyActions}>
+            <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳</button>
+            <button type="button" disabled={disabled} onClick={() => setDismissal({ id: entry.id, reason: "" })}>略过</button>
+          </div>}
+          {onDecision && dismissal?.id === entry.id && <form className={styles.replyActions} onSubmit={event => {
+            event.preventDefault();
+            onDecision(entry.id, "dismiss", dismissal.reason.trim() || undefined);
+            setDismissal(undefined);
+          }}>
+            <input aria-label="略过原因（选填）" placeholder="略过原因（选填）" value={dismissal.reason}
+              maxLength={500} onChange={event => setDismissal({ id: entry.id, reason: event.target.value })} />
+            <button type="submit" disabled={disabled}>确认略过</button>
+            <button type="button" onClick={() => setDismissal(undefined)}>取消</button>
+          </form>}
+        </div>)}
+      </article>;
+    })}
   </section>;
 }
 

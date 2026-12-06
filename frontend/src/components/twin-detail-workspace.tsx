@@ -23,7 +23,7 @@ import { getDetailNextStep, workflowStageLabels } from "@/lib/deal-presentation"
 import { useWorkspaceChat } from "@/components/workspace-chat-host";
 import styles from "./twin-detail-workspace.module.css";
 import stageStyles from "./twin-stages-preview.module.css";
-import { TwinVerificationStage } from "./twin-verification-stage";
+import { activeVerificationJob, TwinVerificationStage } from "./twin-verification-stage";
 import { TwinQuoteStage } from "./twin-stage-quote";
 import { TwinBuyerStage } from "./twin-stage-buyer";
 import type { ChatWorkflowStage } from "./deal-chat-workflow";
@@ -65,7 +65,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
 
 type WorkflowTab = "overview" | "verification" | "commercial" | "quote" | "buyer" | "delivery" | "activity";
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialChecklist, initialStage, initialRelease, embedded = false, pinned = false, toolsTarget, request, onReturnToChat, onStageChange, onSelectRelease }: TwinDetailProps & { embedded?: boolean; pinned?: boolean; toolsTarget?: HTMLElement | null; request?: DealPaneRequest | null; onReturnToChat?: (release?: number) => void; onStageChange?: (stage: ChatWorkflowStage) => void; onSelectRelease?: (number: number) => void }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialChecklist, initialStage, initialRelease, embedded = false, pinned = false, toolsTarget, request, onReturnToChat, onStageChange, onSelectRelease, onWorkflowPending, incomingProof, onVerificationReady }: TwinDetailProps & { embedded?: boolean; pinned?: boolean; toolsTarget?: HTMLElement | null; request?: DealPaneRequest | null; onReturnToChat?: (release?: number) => void; onStageChange?: (stage: ChatWorkflowStage) => void; onSelectRelease?: (number: number) => void; onWorkflowPending?: (pending: boolean) => void; incomingProof?: { id: string; acceptedOn: string | null }; onVerificationReady?: (ready: boolean) => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -78,7 +78,9 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [findingFocus, setFindingFocus] = useState<{ id: string; sequence: number } | undefined>(
     initialFinding ? { id: initialFinding, sequence: 0 } : undefined,
   );
+  const workflowPane = useRef<HTMLDivElement>(null);
   const handledNavigation = useRef<number | undefined>(undefined);
+  const revealedInstruction = useRef<number | undefined>(undefined);
   const uploadFocusSequence = useRef(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(initialPanel ?? null);
   const [activeTab, setActiveTab] = useState<WorkflowTab>(initialStage ?? (initialWorkflow || initialDelivery ? "commercial" : initialFinding || initialEvidence || initialRequirements || initialPanel ? "overview" : "commercial"));
@@ -108,6 +110,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const panel = selectedPanel ?? "requirements";
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [job, setJob] = useState<Job | null>(null);
+  const verificationReady = Boolean(deal?.status === "active" && deal.allowed_commands.includes("edit") &&
+    sessionState.session?.capabilities.includes("deal_write") && delivery?.phase === "review" && !quoteReached &&
+    !delivery.blockers.length && !delivery.screening_hold && !activeVerificationJob(job, deal));
+  useEffect(() => { onVerificationReady?.(verificationReady); }, [onVerificationReady, verificationReady]);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [claimsLoading, setClaimsLoading] = useState(false);
   const [reviewClaimId, setReviewClaimId] = useState<string | null>(null);
@@ -140,16 +146,42 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
 
   useEffect(() => {
     if (!request || request.sequence === handledNavigation.current || !deal) return;
-    if (request.findingId) {
-      const section = sectionForFinding(deal, request.findingId);
-      if (!section) return;
-      selectSection(section, { reveal: false });
-      setFindingFocus({ id: request.findingId, sequence: request.sequence });
-    } else if (request.section) {
-      setActiveTab("delivery");
+    const stage = request.stage;
+    if (stage === "quote" && !quoteReached || stage === "buyer" && !buyerReached ||
+      stage === "delivery" && !deliveryReached) return;
+    const findingId = request.findingId;
+    const section = findingId ? sectionForFinding(deal, findingId) : null;
+    if (findingId && !section) return;
+    const frame = requestAnimationFrame(() => {
+      if (findingId && section) {
+        selectSection(section, { reveal: false });
+        setFindingFocus({ id: findingId, sequence: request.sequence });
+      } else if (stage || request.section) {
+        setActiveTab(stage ?? "delivery");
+      }
+      handledNavigation.current = request.sequence;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [deal, request, selectSection, quoteReached, buyerReached, deliveryReached]);
+
+  useEffect(() => {
+    if (!request?.stage || request.stage !== currentTab || revealedInstruction.current === request.sequence) return;
+    const pane = workflowPane.current;
+    if (!pane) return;
+    const target = pane.querySelector<HTMLElement>("[data-workflow-target]:not(:disabled)");
+    revealedInstruction.current = request.sequence;
+    if (!request.automatic) (target ?? pane).focus({ preventScroll: true });
+    if (target) {
+      reveal(target);
+      if (request.stage === "verification" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        target.animate([
+          { boxShadow: "0 0 0 0 #75bfff00" },
+          { boxShadow: "0 0 0 3px #75bfff70, 0 0 18px #4cacf78c", offset: .35 },
+          { boxShadow: "0 0 0 0 #75bfff00" },
+        ], { duration: 850, easing: "ease-out" });
+      }
     }
-    handledNavigation.current = request.sequence;
-  }, [deal, request, selectSection]);
+  }, [currentTab, request]);
 
   useEffect(() => {
     let cancelled = false;
@@ -583,12 +615,12 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       {feishuUpload && <div className={styles.notice}><span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span><Button disabled={!canUpload || busyAction !== null} onClick={() => beginUpload(undefined,true)}>上传资料</Button></div>}
       {error && <p role="alert">{error}</p>}
       {currentTab === "activity" ? <div className={styles.tabContent}><DealProgress deal={deal} items={history?.items ?? []} loading={historyLoading && !historyError} error={historyError} hasMore={Boolean(history?.next_cursor)} nextStep={nextStep} delivery={delivery} order={currentOrder} onRetry={() => { invalidateApiRead("getActivity",dealId); setHistoryAttempt(value=>value+1); }} onLoadMore={() => void loadMoreHistory()} onEvidence={openEvidence} onOpenContext={context => context === "commercial" ? setActiveTab("commercial") : selectSection(context)} /></div>
-        : stageIndex === 0 ? <div className={styles.verificationContent}><TwinVerificationStage deal={deal} job={job} stacked={pinned} progressTarget={progressTarget} findingFocus={findingFocus} state={deliveryCase} sectionProps={sectionProps} selected={panel} onSelect={selectSection} onAskAgent={askAgent} onProceed={() => { setActiveTab("quote"); void loadDeal(); }} /></div>
+        : stageIndex === 0 ? <div ref={workflowPane} tabIndex={-1} className={styles.verificationContent}><TwinVerificationStage deal={deal} job={job} stacked={pinned} progressTarget={progressTarget} findingFocus={findingFocus} state={deliveryCase} onWorkflowPending={onWorkflowPending} sectionProps={sectionProps} selected={panel} onSelect={selectSection} onAskAgent={askAgent} onProceed={() => { setActiveTab("quote"); void loadDeal(); }} /></div>
         : !delivery ? deliveryCase.error ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} /> : <LoadingBlock lines={4} />
-        : stageIndex === 1 ? <div className={stageStyles.quotationWorkspace}><TwinQuoteStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("buyer")} /></div>
-        : stageIndex === 2 ? <div className={stageStyles.buyerWorkspace}><TwinBuyerStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("delivery")} /></div>
-        : <div className={stageStyles.deliveryWorkspace} data-embedded={embedded || undefined} tabIndex={embedded ? 0 : undefined}><TwinDeliveryStage deal={deal} state={deliveryCase} schedule={schedule} setSchedule={setSchedule} scheduleError={scheduleError} retrySchedule={retrySchedule} canEdit={nativeEvidence && canWrite} canManageLifecycle={nativeEvidence && Boolean(sessionState.session?.capabilities.includes("deal_write"))} initialRelease={initialRelease} initialChecklist={initialChecklist}
-          navigation={request?.section ? request : undefined} onChanged={() => void loadDeal()} onSelectRelease={onSelectRelease} inDrawer={embedded} /></div>}
+        : stageIndex === 1 ? <div ref={workflowPane} tabIndex={-1} className={stageStyles.quotationWorkspace}><TwinQuoteStage split={pinned} onWorkflowPending={onWorkflowPending} deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("buyer")} /></div>
+        : stageIndex === 2 ? <div ref={workflowPane} tabIndex={-1} className={stageStyles.buyerWorkspace}><TwinBuyerStage split={pinned} incomingProof={incomingProof} onWorkflowPending={onWorkflowPending} deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("delivery")} /></div>
+        : <div ref={workflowPane} className={stageStyles.deliveryWorkspace} data-embedded={embedded || undefined} tabIndex={embedded ? 0 : undefined}><TwinDeliveryStage deal={deal} state={deliveryCase} schedule={schedule} setSchedule={setSchedule} scheduleError={scheduleError} retrySchedule={retrySchedule} canEdit={nativeEvidence && canWrite} canManageLifecycle={nativeEvidence && Boolean(sessionState.session?.capabilities.includes("deal_write"))} initialRelease={initialRelease} initialChecklist={initialChecklist}
+          navigation={request?.section ? request : undefined} onChanged={() => void loadDeal()} onSelectRelease={onSelectRelease} onWorkflowPending={onWorkflowPending} inDrawer={embedded} /></div>}
       <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={event => void onFileSelected(event)} />
       {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={closeEvidence} onDocument={nativeEvidence && !companyEvidence ? openDocument : undefined} /> : null}
     </div>

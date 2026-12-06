@@ -51,6 +51,7 @@ type PlanPreview = {
 type ActualFieldErrors = Partial<Record<"date" | "outcome" | "verification", string>>;
 
 export type TwinDeliveryStageProps = {
+  onWorkflowPending?: (pending: boolean) => void;
   deal: DealDetail;
   state: ReturnType<typeof useDeliveryCase>;
   schedule: Schedule | null;
@@ -396,7 +397,7 @@ export function TwinDeliveryStage({
   initialRelease,
   initialChecklist,
   navigation,
-  onChanged, onSelectRelease,
+  onChanged, onSelectRelease, onWorkflowPending,
   inDrawer,
 }: TwinDeliveryStageProps) {
   const data = state.data;
@@ -587,6 +588,7 @@ export function TwinDeliveryStage({
   async function savePlan(body: PlanBody, afterSave?: () => void) {
     if (!editable || planningBusy) return;
     setPlanningBusy(true);
+    onWorkflowPending?.(true);
     setSaveError("");
     try {
       const updated = await planSave.submit(body);
@@ -596,6 +598,7 @@ export function TwinDeliveryStage({
       if (reason instanceof ApiError && reason.code === "stale_revision") state.retry();
     } finally {
       setPlanningBusy(false);
+      onWorkflowPending?.(false);
     }
   }
 
@@ -791,6 +794,7 @@ export function TwinDeliveryStage({
       return;
     }
     setPlanningBusy(true);
+    onWorkflowPending?.(true);
     setActualError("");
     try {
       const updated = await productApi.recordDeliveryActual(deal.id, {
@@ -820,6 +824,7 @@ export function TwinDeliveryStage({
       if (reason instanceof ApiError && reason.code === "stale_revision") state.retry();
     } finally {
       setPlanningBusy(false);
+      onWorkflowPending?.(false);
     }
   }
 
@@ -1061,13 +1066,17 @@ export function TwinDeliveryStage({
   const completionButton = <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy || completed || !allReleasesSuccessful} onClick={() => {
               if (!data || !allReleasesSuccessful) return;
               setPlanningBusy(true);
+              onWorkflowPending?.(true);
               setSaveError("");
               void productApi.completeDelivery(deal.id, { base_revision: data.revision, reason: "团队已确认全部实际交付里程碑" }).then(updated => {
                 state.setData(updated);
                 onChanged();
               }).catch(reason => {
                 setSaveError(reason instanceof ApiError ? reason.message : "交付未能完成，请重试。");
-              }).finally(() => setPlanningBusy(false));
+              }).finally(() => {
+                setPlanningBusy(false);
+                onWorkflowPending?.(false);
+              });
             }}>{completed ? "交付已完成" : "完成交付"}</Button>;
   const failed = nextMilestone && actualByMilestone[nextMilestone];
   const recoveryOpen = nextMilestone === "inspection" && (awaitingRecovery || Boolean(reportThread || (actionBusy && actionPanel === "options")));
@@ -1152,9 +1161,11 @@ export function TwinDeliveryStage({
 
   useEffect(() => {
     if (navigation?.section !== "inspection") return;
-    setSelectedMilestone("inspection");
-    setActualModal(null);
-    const frame = requestAnimationFrame(() => checklistRef.current?.scrollIntoView({ block: "nearest" }));
+    const frame = requestAnimationFrame(() => {
+      setSelectedMilestone("inspection");
+      setActualModal(null);
+      requestAnimationFrame(() => checklistRef.current?.scrollIntoView({ block: "nearest" }));
+    });
     return () => cancelAnimationFrame(frame);
   }, [navigation]);
 

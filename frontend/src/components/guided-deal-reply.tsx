@@ -11,6 +11,17 @@ export function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; s
   </div>;
 }
 
+export function WorkflowInstruction({ children, complete, onOpen }: {
+  children: ReactNode;
+  complete?: boolean;
+  onOpen: () => void;
+}) {
+  return <button type="button" className={styles.workflowInstruction} onClick={onOpen}>
+    <span>{children}</span>
+    <span className={styles.instructionAction}>{complete ? <span className={styles.instructionComplete}>已执行</span> : "查看步骤"} <span aria-hidden="true">›</span></span>
+  </button>;
+}
+
 export function GuidedDealReply({ title, guidance, children, latest = true }: {
   title: string;
   guidance?: string;

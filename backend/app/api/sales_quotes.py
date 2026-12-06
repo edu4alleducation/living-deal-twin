@@ -97,12 +97,18 @@ def generate_preview_layout(
         formatted = f"{total:,.3f}"
         if formatted.endswith("0"):
             formatted = formatted[:-1]
+        db.add(ConversationMessage(
+            conversation_id=chat.id, role="user", author_id=identity.user_id,
+            request_key=f"{request_key}:action", content="我已提交生成报价预览。",
+            details={"workflow_action": "quote_preview", "revision": deal.revision},
+        ))
+        db.flush()
         message = ConversationMessage(
             conversation_id=chat.id, role="assistant", request_key=request_key,
             content=f"{'已重新生成' if previous is not None else '已生成'}报价 PDF · {reference} · {terms.currency} {formatted} · 待批准",
             details={
                 "quote_preview": True, "quote_reference": reference, "quote_language": language,
-                "revision": deal.revision,
+                "revision": deal.revision, "workflow_instruction": "quote",
                 "sources": [{"label": "打开对话中的报价", "url": f"/?deal={deal.id}&stage=quote"}],
             },
         )
