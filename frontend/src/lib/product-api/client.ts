@@ -229,8 +229,12 @@ const uncachedProductApi = {
         if (task) body.set("task", task);
         if (releaseNumber !== undefined) body.set("release_number", String(releaseNumber));
         body.set("action", action);
-        if (file) body.set("file", file);
-        return request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/messages`, { method: "POST", body });
+        const path = `/chat/conversations/${id(threadId)}/messages`;
+        if (file) {
+            body.set("file", file);
+            return submitChatUpload(threadId, path, body, requestId, 1);
+        }
+        return request<Schemas["ConversationFeed"]>(path, { method: "POST", body });
     },
     sendEvidenceBatch(threadId: string, requestId: string, text: string, totalFiles: number, offset: number, files: File[]) {
         const body = new FormData();
@@ -239,7 +243,10 @@ const uncachedProductApi = {
         body.set("offset", String(offset));
         if (offset === 0) body.set("text", text);
         for (const file of files) body.append("files", file);
-        return request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/messages/batch`, { method: "POST", body });
+        const path = `/chat/conversations/${id(threadId)}/messages/batch`;
+        return offset + files.length === totalFiles
+            ? submitChatUpload(threadId, path, body, requestId, totalFiles)
+            : request<Schemas["ConversationFeed"]>(path, { method: "POST", body });
     },
     getInvestigations: (dealId: string) =>
         request<Schemas["InvestigationList"]>(`/deals/${id(dealId)}/investigations`),
@@ -662,6 +669,30 @@ export function invalidateApiRead<K extends CachedReadName>(name: K, ...args: Re
 export function setApiRead<K extends CachedReadName>(name: K, args: ReadArgs<K>, value: ReadResult<K>) {
     if (typeof window !== "undefined") readCache.put(apiReadKey(name, args), value);
 }
+// The upload may have committed before the client lost the response.
+async function submitChatUpload(
+    threadId: string, path: string, body: FormData, requestId: string, expectedFiles: number,
+) {
+    try {
+        return await request<Schemas["ConversationFeed"]>(path, { method: "POST", body });
+    } catch (error) {
+        if (error instanceof ApiError && (error.status === 0 || error.status >= 500)) {
+            const feed = await request<Schemas["ConversationFeed"]>(
+                `/chat/conversations/${id(threadId)}`,
+                { signal: AbortSignal.timeout(8_000) },
+            ).catch(() => undefined);
+            if (feed) {
+                const receipts = feed.items.filter(item => item.details?.upload_request_id === requestId);
+                if (receipts.filter(item => item.role === "user").length === expectedFiles || receipts.some(item =>
+                    item.role === "assistant" && Array.isArray(item.details?.attachment_positions)
+                    && item.details.attachment_positions.length === expectedFiles
+                )) return feed;
+            }
+        }
+        throw error;
+    }
+}
+
 export const productApi = { ...uncachedProductApi };
 const readRegistry = productApi as unknown as Record<CachedReadName, (...args: unknown[]) => Promise<unknown>>;
 for (const name of cachedReadNames) {

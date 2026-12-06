@@ -102,6 +102,7 @@ def feed(db, row, actor, before=None):
             Finding.workspace_id == row.workspace_id, Finding.deal_id == row.deal_id,
             Finding.check_key.in_((*SCREENING_LABELS, "counterparty_identity")),
         )))
+    upload_prefix = f"web:{actor.user_id}:"
     return ConversationFeed(
         id=row.id,
         deal_id=row.deal_id,
@@ -116,6 +117,10 @@ def feed(db, row, actor, before=None):
                 content=legacy_cards[item.position][0] if item.position in legacy_cards else item.content,
                 details={
                     **({"evidence_batch": True} if item.details.get("batch_waiting") else {}),
+                    **({"upload_request_id": item.request_key.removeprefix(upload_prefix).partition(":")[0]}
+                       if item.request_key.startswith(upload_prefix)
+                       and (item.role == "user" and item.details.get("filename")
+                            or item.role == "assistant" and item.details.get("attachment_positions")) else {}),
                     **({"delivery_event": "buyer_confirmed"} if item.role == "assistant"
                        and item.request_key.startswith("web:delivery:")
                        and item.request_key.endswith(":delivery.buyer_confirmed") else {}),

@@ -49,6 +49,7 @@ def test_evidence_batch_waits_for_all_chunks_and_has_one_checklist(client, test_
     assert second.status_code == 202, second.text
     assert [item["details"]["filename"] for item in batch_items(second)] == ["a.pdf", "b.pdf"]
     assert all(item["pending"] for item in batch_items(second))
+    assert {item["details"]["upload_request_id"] for item in batch_items(second)} == {batch_id}
     assert submit(0, "a.pdf").status_code == 202
     with test_database.factory() as db:
         job = db.scalar(select(ConversationMessage).where(

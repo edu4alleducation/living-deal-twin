@@ -777,7 +777,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         setFeed(created);
         target = created.id;
       }
-      if (dealId && promptStage === "verification" && attachments.length > 1) {
+      const verifyingDeal = delivery
+        ? delivery.phase === "review" && !delivery.record.quotation_verified && !delivery.record.quote
+        : promptStage === "verification";
+      if (dealId && verifyingDeal && attachments.length > 1) {
         const signature = JSON.stringify([text, ...attachments.map(attachment => attachment.id)]);
         const batch = batchRequest.current?.signature === signature
           ? batchRequest.current : { id: crypto.randomUUID(), signature };
@@ -836,7 +839,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }
     } catch (reason) {
       if (submittedTask && task) setTask(submittedTask);
-      const message = actionText(reason);
+      const message = hasAttachments && reason instanceof ApiError && (reason.status === 0 || reason.status >= 500)
+        ? "暂未收到上传确认。请重试，已收到的文件不会重复提交。"
+        : actionText(reason);
       setError(uploadName && attachments.length > 1 ? `「${uploadName}」上传中断。${message}` : message);
     } finally {
       setBusy(false);

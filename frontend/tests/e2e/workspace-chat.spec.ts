@@ -47,6 +47,41 @@ for (const [name, sizes, offsets] of [
   });
 }
 
+for (const count of [1, 3]) {
+  test(`keeps ${count} accepted PDF uploads when the server response is lost`, async ({ page }) => {
+    const dealId = "10000000-0000-4000-8000-000000000001";
+    const chatId = "00000000-0000-4000-8000-000000000321";
+    const root = `**/api/v1/chat/conversations/${chatId}`;
+    const items: object[] = [];
+    const feed = () => ({ id: chatId, deal_id: dealId, items, next_cursor: null });
+    await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+    await page.route(root, route => route.fulfill({ json: feed() }));
+    await page.route(`**/api/v1/deals/${dealId}/delivery`, route =>
+      route.fulfill({ json: { revision: 1, phase: "review", blockers: [], record: {} } }));
+    let submissions = 0;
+    await page.route(root + (count === 1 ? "/messages" : "/messages/batch"), route => {
+      submissions += 1;
+      const body = route.request().postData()!;
+      const id = body.match(/name="request_id"\r\n\r\n([a-z0-9-]+)/)![1];
+      for (let index = 0; index < count; index++) {
+        items.push({ position: index + 1, role: "user", channel: "web", content: "", pending: true,
+          details: { filename: `accepted-${index}.pdf`, upload_request_id: id } });
+      }
+      return route.fulfill({ status: 503, json: {} });
+    });
+    await page.goto(`/?deal=${dealId}`);
+    const composer = page.getByRole("group", { name: "消息编辑器" });
+    await composer.locator('input[type="file"]').setInputFiles(Array.from({ length: count }, (_, index) => ({
+      name: `accepted-${index}.pdf`, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
+    })));
+    await composer.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(composer.getByRole("button", { name: /移除附件/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "accepted-0.pdf" })).toHaveCount(1);
+    await expect(page.getByText(/暂未收到上传确认/)).toHaveCount(0);
+    expect(submissions).toBe(1);
+  });
+}
+
 test("chat Twin preview keeps its identity and tabs fixed while long details scroll", async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const dealId = "10000000-0000-4000-8000-000000000001";
