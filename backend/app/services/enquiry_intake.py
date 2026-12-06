@@ -53,6 +53,7 @@ PUMP_PART_NAME = re.compile(
     r"|配件|备件|控制柜|控制器|电机",
     re.IGNORECASE,
 )
+FIRE_PUMP_NAME = re.compile(r"\b(?:fire|jockey) pump\b|消防泵|稳压泵", re.IGNORECASE)
 
 PLYWOOD = re.compile(r"\bplywood\b|胶合板", re.IGNORECASE)
 PACKING_COMPONENT = re.compile(r"\b(?:runners?|skids?|dunnage|braces?)\b|底脚|垫木|支撑", re.IGNORECASE)
@@ -148,8 +149,23 @@ def evaluate_rules(
     learned = {}
     packing_source = None
     wireless_lead = None
-    if compliance_library.open_research_checks(checks):
+    pressure_lead = None
+    open_checks = compliance_library.open_research_checks(checks)
+    if open_checks:
         candidates = research
+        complete_pumps = [
+            model.name for model in models
+            if COMPLETE_PUMP_NAME.search(model.name.strip()) and not PUMP_PART_NAME.search(model.name)
+        ]
+        if (
+            "market_import" in open_checks
+            and market_key(destination).upper() in EU
+            and complete_pumps
+        ):
+            pump_type = "消防泵" if any(FIRE_PUMP_NAME.search(name) for name in complete_pumps) else "工业泵"
+            pressure = provider.zhihu(f"欧盟 {pump_type} 泵组 CE 机械指令 MD 承压设备指令 PED 适用条件", 5)
+            searches.append(pressure)
+            pressure_lead = compliance_library.pump_pressure_applicability(pressure)
         if (
             provider.analysis_ready() and origin and destination
             and not same_customs_market(origin, destination)
@@ -169,7 +185,7 @@ def evaluate_rules(
                     packing, items=[*packing.items, *(research.items if research and research.status == "ok" else [])],
                 )
         if (
-            "market_import" in compliance_library.open_research_checks(checks)
+            "market_import" in open_checks
             and market_key(destination).upper() in EU
             and RADIO_CAPABILITY.search(passage)
         ):
@@ -198,9 +214,10 @@ def evaluate_rules(
                 industries=industries,
                 enquiry=passage,
             )
+        import_leads = tuple(lead for lead in (pressure_lead, wireless_lead) if lead)
         checks = [
-            replace(check, additional_sources=(*check.additional_sources, wireless_lead))
-            if wireless_lead and check.key == "market_import" else check
+            replace(check, additional_sources=(*check.additional_sources, *import_leads))
+            if import_leads and check.key == "market_import" else check
             for check in researched
         ]
     for industry in sorted(industries) or [None]:

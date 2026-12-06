@@ -1689,6 +1689,28 @@ def test_radio_declaration_lead_requires_an_explicit_cited_obligation():
         assert explicit_radio_declaration(ProviderResult("zhihu", "ok", "", utc_now(), [candidate])) is None
 
 
+def test_pump_pressure_lead_requires_a_live_zhihu_passage_about_scope():
+    from dataclasses import replace
+
+    from app.integrations.compliance_library import NEW_REQUIREMENT, PUMP_PRESSURE_TOPIC, pump_pressure_applicability
+    from app.integrations.providers import ProviderItem
+
+    quote = "2014/68/EU 的适用范围取决于设备类别和最大允许压力。"
+    source = ProviderItem("ped", "欧盟承压设备", "hash", "https://www.zhihu.com/question/42", quote=quote)
+    search = ProviderResult("zhihu", "ok", "", utc_now(), [source])
+    lead = pump_pressure_applicability(search)
+    assert lead and len(lead.items) == 1
+    assert lead.items[0].quote == quote
+    assert lead.items[0].summary == NEW_REQUIREMENT + PUMP_PRESSURE_TOPIC
+    assert lead.items[0].external_id.startswith("compliance:EU:")
+    for item in (
+        replace(source, quote="2014/68/EU 的适用范围是什么？"),
+        replace(source, quote="我们提供承压设备指令认证咨询服务。"),
+        replace(source, source_url="https://example.com/question/42"),
+    ):
+        assert pump_pressure_applicability(replace(search, items=[item])) is None
+
+
 def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(webhooks):
     from pathlib import Path
     from types import SimpleNamespace

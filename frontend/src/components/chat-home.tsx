@@ -24,6 +24,10 @@ type ChatTab = (typeof chatTabs)[number][0];
 type DealRow = { id: string; title: string; slot?: number | null; closed?: boolean;
   attention?: HomeAttention; schedule?: HomeDelivery[] };
 
+function isDelivery(row: DealRow) {
+  return !row.closed && (row.attention?.delivery ?? Boolean(row.schedule?.length));
+}
+
 function DealChatRows({ rows, selected, onOpen }: {
   rows: DealRow[]; selected: string | null; onOpen: (id: string) => void;
 }) {
@@ -36,7 +40,8 @@ function DealChatRows({ rows, selected, onOpen }: {
         {row.attention?.action && <small>{row.attention.action}</small>}
         {row.schedule?.map(event => <small key={event.id}>{event.dateKey} · {event.timeLabel} · {event.title} · {event.status}</small>)}
       </span>
-      {row.attention && <span className={styles.tag} data-action={!row.closed && !row.attention.waiting}>{row.attention.label}</span>}
+      {isDelivery(row) ? <span className={styles.tag} data-delivery>交付</span>
+        : row.attention && <span className={styles.tag} data-action={!row.closed && !row.attention.waiting}>{row.attention.label}</span>}
     </button>
   </li>)}</ul>;
 }
@@ -124,9 +129,12 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     const row = dealRows.get(item.id);
     return row && !row.closed && !item.waiting ? [row] : [];
   });
-  const matchingActions = actionable.filter(matches);
+  const otherActions = actionable.filter(row => !isDelivery(row));
+  const matchingActions = otherActions.filter(matches);
   const visibleDeals = [...dealRows.values()].filter(matches);
-  const waiting = visibleDeals.filter(row => !row.closed && (row.attention?.waiting ?? true));
+  const delivery = visibleDeals.filter(isDelivery)
+    .sort((a, b) => Number(a.attention?.waiting ?? true) - Number(b.attention?.waiting ?? true));
+  const waiting = visibleDeals.filter(row => !row.closed && !isDelivery(row) && (row.attention?.waiting ?? true));
   const closed = visibleDeals.filter(row => row.closed);
   const noMatches = search && chats && tasks && !visibleDeals.length;
   const otherChats = chats?.filter(chat => !chat.deal_id);
@@ -277,10 +285,14 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
             <h3>需处理 {matchingActions.length > 0 && <span>{matchingActions.length}</span>}</h3>
             {(errors.deals) && <p role="alert">{errors.deals} <button type="button" onClick={retry}>重试</button></p>}
             {!tasks && <p role="status">正在读取待办…</p>}
-            {tasks && !search && !actionable.length && !errors.deals && <p>目前没有待办。</p>}
+            {tasks && !search && !otherActions.length && !errors.deals && <p>目前没有待办。</p>}
             <DealChatRows rows={matchingActions} selected={dealId} onOpen={openDeal} />
           </section>}
           {errors.schedule && <p className={styles.listState} role="alert">{errors.schedule} <button type="button" onClick={retry}>重试</button></p>}
+          {delivery.length > 0 && <section className={styles.drawerSection}>
+            <h3>需交付 <span>{delivery.length}</span></h3>
+            <DealChatRows rows={delivery} selected={dealId} onOpen={openDeal} />
+          </section>}
           {waiting.length > 0 && <section className={styles.drawerSection}>
             <h3>等待后续</h3>
             <DealChatRows rows={waiting} selected={dealId} onOpen={openDeal} />

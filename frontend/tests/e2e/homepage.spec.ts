@@ -74,10 +74,10 @@ test('future delivery waits with a stage badge and completed deals are closed', 
   await expect(calendar).toContainText('17:00');
   await expect(calendar).toContainText('验收');
   await expect(calendar).toContainText('计划发运');
-  const waiting = calendar.getByRole('heading', { name: '等待后续' });
-  const deliveryRow = waiting.locator('..').getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ });
+  const delivery = calendar.getByRole('heading', { name: /^需交付/ });
+  const deliveryRow = delivery.locator('..').getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ });
   await expect(deliveryRow).toHaveCount(1);
-  await expect(deliveryRow.getByText('交付', { exact: true })).toBeVisible();
+  await expect(deliveryRow.getByText('交付', { exact: true })).toHaveCSS('color', 'rgb(165, 222, 194)');
   await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveCSS('color', 'rgb(237, 244, 255)');
   await expect(calendar.getByRole('button', { name: /展开对话栏|缩小对话栏/ })).toHaveCount(0);
   await expect(calendar.getByText(/^已处理/)).toHaveCount(0);

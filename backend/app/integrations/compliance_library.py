@@ -58,6 +58,7 @@ DISCOVERY_REPLY_SOURCE = "compliance_followup_pdf"
 DEMO_PROOF = "SIMULATED PACKING INSPECTION"
 DISCOVERY_CHECK = "market_compliance_gap_scan"
 NEW_REQUIREMENT = "待核实合规要求 · "
+PUMP_PRESSURE_TOPIC = "机械指令与承压设备指令（PED）适用性"
 CATALOGUE_CHECK_PREFIX = "compliance_catalogue_"
 RESEARCH_COVERAGE = "compliance_research_coverage"
 SCOPE_CHECK = "compliance_scope_confirmation"
@@ -552,6 +553,28 @@ def explicit_radio_declaration(search: ProviderResult) -> ProviderResult | None:
                 external_id=f"compliance:EU:{payload_hash([item.external_id, topic, quote])}",
                 content_sha256=payload_hash([item.content_sha256, topic, quote]),
                 summary=f"{NEW_REQUIREMENT}{topic}\n{document[0]}",
+            )
+            return replace(search, items=[lead], response=None)
+    return None
+
+
+def pump_pressure_applicability(search: ProviderResult) -> ProviderResult | None:
+    """Surface a scope question only when Zhihu supplies a relevant PED excerpt."""
+    if search.status != "ok":
+        return None
+    directive = re.compile(r"2014\s*/\s*68\s*/\s*EU|承压设备指令|压力设备指令", re.IGNORECASE)
+    scope = re.compile(r"0[.,]5\s*bar|最大允许压力|适用范围|适用产品|设备类别", re.IGNORECASE)
+    for item in search.items:
+        if not item.quote or not _public_zhihu_url(item.source_url):
+            continue
+        for quote in re.split(r"(?<=[。！？!?])|(?<=\.)\s+|\n+", item.quote):
+            if not directive.search(quote) or not scope.search(quote) or re.search(r"[?？]", quote):
+                continue
+            lead = replace(
+                item, quote=quote.strip(), locator=item.title,
+                external_id=f"compliance:EU:{payload_hash([item.external_id, PUMP_PRESSURE_TOPIC, quote])}",
+                content_sha256=payload_hash([item.content_sha256, PUMP_PRESSURE_TOPIC, quote]),
+                summary=NEW_REQUIREMENT + PUMP_PRESSURE_TOPIC,
             )
             return replace(search, items=[lead], response=None)
     return None

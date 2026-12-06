@@ -439,7 +439,9 @@ def _canonical_checklist_task(db: Session, deal: Deal, task: str, pending: list[
 
 
 def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str:
-    from app.integrations.compliance_library import CATALOGUE_CHECK_PREFIX, DISCOVERY_FOLLOWUP, SCOPE_CHECK
+    from app.integrations.compliance_library import (
+        CATALOGUE_CHECK_PREFIX, DISCOVERY_FOLLOWUP, PUMP_PRESSURE_TOPIC, SCOPE_CHECK,
+    )
     from app.integrations.import_clearance import BUYER, CHECK_KEY as CLEARANCE_CHECK
     from app.integrations.feishu_documents import DOCUMENT_RULE, RULE, DocumentClause, Measurement
     from app.services.delivery import CHECK_LABELS, NEWS_CHECKS, SCREENING_LABELS
@@ -454,6 +456,12 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         from app.services.shipment_compliance import _rule
 
         topic = finding.explanation.partition("｜")[0]
+        if topic == PUMP_PRESSURE_TOPIC and not item.followup_document_id:
+            return (
+                "上传制造商对本批泵组的承压设备指令（PED）适用性说明 PDF。\n"
+                "请列明实际承压部件、最大允许压力（PS）及分类或排除依据；"
+                "如适用，请附对应的符合性文件。"
+            )
         if finding.check_key == SCOPE_CHECK:
             return (
                 "上传说明实际路线、产品类别和用途的 PDF，并附主管机构核验依据。"

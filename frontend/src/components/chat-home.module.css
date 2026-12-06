@@ -250,6 +250,7 @@
   font-weight: 600;
 }
 .tag[data-action="true"] { border-color: #8a7145; background: #30291e; color: #f7d390; }
+.tag[data-delivery] { border-color: #375e55; background: #172e29; color: #a5dec2; }
 
 @media (max-width: 640px) {
   .page { min-height: calc(100dvh - 2rem); }

@@ -7,7 +7,7 @@ import type { Activity, DealDetail, DealListItem } from "@/lib/product-api/types
 type Schemas = components["schemas"];
 export type HomeSchedule = Schemas["SharedSchedule"];
 type Order = Schemas["ScheduledOrder"];
-export type HomeAttention = { id: string; title: string; action: string; label: string; closed: boolean; waiting: boolean };
+export type HomeAttention = { id: string; title: string; action: string; label: string; closed: boolean; waiting: boolean; delivery: boolean };
 export type HomeDay = { key: string; weekday: string; day: string; dateLabel: string; today: boolean; hasDelivery: boolean };
 export type HomeDelivery = { id: string; dealId: string; dealTitle: string; buyer: string; title: string; model: string; dateKey: string; status: string;
   kind: "acceptance" | "freight"; timeLabel: string; sortAt: string };
@@ -112,7 +112,7 @@ export function buildHomeAttention(deal: DealListItem, orders: Order[], schedule
     : stage === "quote_approval" ? { waiting: false, action: label === workflowStageLabels.verification ? "确认核验结果" : "准备或核对我方报价" }
     : deal.needs_attention || Boolean(deal.next_action) ? { waiting: false, action: explanation || getListNextStep(deal) }
     : { waiting: true, action: evaluating ? "正在更新评估" : "等待核验更新" };
-  return { id: deal.id, title: deal.title, label, closed, ...task };
+  return { id: deal.id, title: deal.title, label, closed, delivery: stage === "fulfillment", ...task };
 }
 
 export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, details: Map<string, DealDetail>, deals: DealListItem[] = []) {
