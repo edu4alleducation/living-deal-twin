@@ -220,23 +220,21 @@ function QuoteCard({ quotation }: { quotation: QuotationReference | null }) {
 
       <section className={styles.quoteSection} aria-labelledby="buyer-stage-quote-details-heading">
         <h4 id="buyer-stage-quote-details-heading">报价明细</h4>
-        <div className={styles.quoteTableWrap}>
-          <table className={styles.quoteTable} aria-labelledby="buyer-stage-quote-details-heading">
-            <colgroup><col className={styles.quoteColumnItem} /><col className={styles.quoteColumnQuantity} /><col className={styles.quoteColumnPrice} /><col className={styles.quoteColumnAmount} /></colgroup>
-            <thead><tr><th scope="col">型号与配置</th><th scope="col">数量</th><th scope="col">未税单价</th><th scope="col">未税金额</th></tr></thead>
-            <tbody>{quotation.lines.map((line, index) => <tr key={`${line.sku}-${index}`}>
-              <td className={styles.quoteCellItem}><strong>{line.sku}</strong>{line.description ? <span className={styles.quoteDescription}>{line.description}</span> : null}</td>
-              <td className={styles.quoteCellQuantity}>{line.quantity}</td><td className={styles.quoteCellPrice}>{quotation.currency} {line.unitPrice}</td><td className={styles.quoteCellAmount}>{quotation.currency} {line.lineTotal}</td>
-            </tr>)}</tbody>
-            <tfoot>
-              {quotation.freightCharge !== null && <>
-                <tr><th scope="row" colSpan={3}>货品小计</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.equipmentSubtotal}</td></tr>
-                <tr><th scope="row" colSpan={3}>运费</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.freightCharge}</td></tr>
-              </>}
-              <tr><th scope="row" colSpan={3}>未税合计</th><td className={styles.quoteCellAmount}><strong>{quotation.currency} {quotation.total}</strong></td></tr>
-            </tfoot>
-          </table>
-        </div>
+        <table className={styles.quoteTable} aria-labelledby="buyer-stage-quote-details-heading">
+          <colgroup><col className={styles.quoteColumnItem} /><col className={styles.quoteColumnQuantity} /><col className={styles.quoteColumnPrice} /><col className={styles.quoteColumnAmount} /></colgroup>
+          <thead><tr><th scope="col">型号与配置</th><th scope="col">数量</th><th scope="col">未税单价</th><th scope="col">未税金额</th></tr></thead>
+          <tbody>{quotation.lines.map((line, index) => <tr key={`${line.sku}-${index}`}>
+            <td className={styles.quoteCellItem}><strong>{line.sku}</strong>{line.description ? <span className={styles.quoteDescription}>{line.description}</span> : null}</td>
+            <td className={styles.quoteCellQuantity}>{line.quantity}</td><td className={styles.quoteCellPrice}>{quotation.currency} {line.unitPrice}</td><td className={styles.quoteCellAmount}>{quotation.currency} {line.lineTotal}</td>
+          </tr>)}</tbody>
+          <tfoot>
+            {quotation.freightCharge !== null && <>
+              <tr><th scope="row" colSpan={3}>货品小计</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.equipmentSubtotal}</td></tr>
+              <tr><th scope="row" colSpan={3}>运费</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.freightCharge}</td></tr>
+            </>}
+            <tr><th scope="row" colSpan={3}>未税合计</th><td className={styles.quoteCellAmount}><strong>{quotation.currency} {quotation.total}</strong></td></tr>
+          </tfoot>
+        </table>
       </section>
 
       <section className={styles.quoteSection} aria-labelledby="buyer-stage-quote-terms-heading">
@@ -662,7 +660,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
   return <section className={styles.preview} aria-labelledby={`${formId}-title`}>
     <h2 id={`${formId}-title`} className="sr-only">买方确认</h2>
     <form id={`${formId}-form`} className={styles.confirmationForm} onSubmit={event => void handleSubmit(event)}>
-      <div className={styles.layout}>
+      <div className={styles.layout} data-confirmed={showSummary || undefined}>
         {showSummary ? summary : <section className={styles.formCard} aria-labelledby={`${formId}-form-heading`}>
           <header className={styles.sectionHeading}><div><h3 id={`${formId}-form-heading`}>接受信息</h3></div></header>
           <div className={styles.cardBody}>{documentPicker}{dateField}</div>

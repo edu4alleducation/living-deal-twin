@@ -1154,7 +1154,8 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
   await page.goto(`/?deal=${dealId}&stage=delivery`);
   const drawer = page.getByRole("complementary", { name: "商机详情" });
   await page.getByRole("button", { name: "查看验收清单", exact: true }).click();
-  await expect(drawer.getByRole("tab", { name: "验收清单", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(drawer.getByRole("region", { name: "验收清单", exact: true })).toBeVisible();
+  await expect(drawer.getByRole("tablist", { name: "交付视图" })).toHaveCount(0);
   await expect(drawer.getByText(checklist.items[0].instruction, { exact: true })).toBeVisible();
   await expect(page.getByText("验收清单 · 0/1 项已记录", { exact: true })).toBeVisible();
   if (decision === "keep_schedule") await page.screenshot({ path: testInfo.outputPath("chat-delivery-checklist.png") });
@@ -1162,6 +1163,16 @@ for (const decision of ["keep_schedule", "reschedule"] as const) test(`inspectio
   await expect(drawer.getByRole("button", { name: "让知球协助" })).toHaveCount(0);
   const timeline = drawer.getByRole("region", { name: "交付进度", exact: true });
   await expect(timeline.getByRole("button", { name: "记录验收结果" })).toBeVisible();
+  await timeline.getByRole("button", { name: /^发运，/ }).click();
+  const dispatch = timeline.getByRole("region", { name: "发运单据" });
+  await expect(dispatch.getByLabel("买方地址")).toBeVisible();
+  await dispatch.getByLabel("买方地址").fill("Meschede");
+  await timeline.getByRole("button", { name: /^验收，/ }).click();
+  await expect(timeline.getByRole("region", { name: "验收清单" })).toBeVisible();
+  await timeline.getByRole("button", { name: /^发运，/ }).click();
+  await expect(dispatch.getByLabel("买方地址")).toHaveValue("Meschede");
+  await timeline.getByRole("button", { name: /^验收，/ }).click();
+  await timeline.getByRole("button", { name: /^验收，/ }).click();
   await timeline.getByRole("button", { name: "处理变更", exact: true }).click();
   await timeline.getByRole("button", { name: "买方验收员无法按原定时间到场" }).click();
   await expect(timeline.getByRole("heading", { name: "验收安排" })).toBeVisible();

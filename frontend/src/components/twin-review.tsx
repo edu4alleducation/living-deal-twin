@@ -256,10 +256,22 @@ function InlineEvidenceRecord({
 function FindingSources({ deal, finding, sources, sectionProps }: { deal: DealDetail; finding: Finding; sources: EvidenceSource[]; sectionProps: SectionProps }) {
   const ids = findingEvidenceIds(finding);
   if (!ids.length) return <span className={detailStyles.panelMeta}>尚未绑定可读取来源</span>;
-  return <div className={detailStyles.panelSources}>{ids.map(id => <details key={id} className={styles.verificationDetails}>
-    <summary>{evidenceSourceFor(sources, id)?.title ?? "核验来源"}</summary>
-    <div className={styles.verificationBody}><InlineEvidenceRecord deal={deal} evidenceId={id} source={evidenceSourceFor(sources, id)} sectionProps={sectionProps} /></div>
-  </details>)}</div>;
+  const bySource = new Map<EvidenceSource | string, { source?: EvidenceSource; ids: string[] }>();
+  for (const id of ids) {
+    const source = evidenceSourceFor(sources, id);
+    const key = source ?? id;
+    const entry = bySource.get(key) ?? { source, ids: [] };
+    entry.ids.push(id);
+    bySource.set(key, entry);
+  }
+  return <details className={styles.verificationDetails}>
+    <summary>查看核验来源（{bySource.size}）</summary>
+    <div className={styles.verificationBody}>
+      {[...bySource.values()].flatMap(({ source, ids }) => ids.map((id, index) =>
+        <InlineEvidenceRecord key={id} deal={deal} evidenceId={id} source={source} sectionProps={sectionProps}
+          showDocumentActions={index === 0} />))}
+    </div>
+  </details>;
 }
 
 function VerificationDisclosure({ deal, finding, sources, sectionProps }: { deal: DealDetail; finding: Finding; sources: EvidenceSource[]; sectionProps: SectionProps }) {

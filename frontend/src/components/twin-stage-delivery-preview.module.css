@@ -1322,35 +1322,21 @@
 }
 .guidedActionRow { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; margin-top: .8rem; }
 
-.deliveryTabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-bottom: 14px;
-  border-bottom: 1px solid #6b8ba34d;
+.milestonePreparation {
+  display: grid;
+  gap: .65rem;
+  margin-block-start: .9rem;
+  padding-block-start: .9rem;
+  border-top: 1px solid #6b8ba34d;
+  min-width: 0;
 }
 
-.deliveryTab {
-  padding: 7px 3px;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: #a9c0d5;
-  font: inherit;
-  cursor: pointer;
+.milestonePreparation > :is(h3, summary) {
+  font-size: .95rem;
+  font-weight: 650;
 }
 
-.deliveryTab:hover,
-.deliveryTab[aria-selected="true"] {
-  color: #edf7ff;
-}
-
-.deliveryTab[aria-selected="true"] {
-  border-bottom-color: #71bded;
-}
-
-.preparationPanel {
-  padding-block: 4px;
-}
+.milestonePreparation > summary { cursor: pointer; }
 
 .deliveryActionBox {
   display: grid;

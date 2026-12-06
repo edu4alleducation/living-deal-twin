@@ -16,6 +16,7 @@
 }
 
 .confirmationForm {
+  container: buyer-confirmation / inline-size;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -31,6 +32,10 @@
   gap: 14px;
   flex: 1 1 auto;
   min-height: 0;
+}
+
+.layout[data-confirmed] {
+  grid-template-columns: minmax(12rem, .75fr) minmax(0, 2fr);
 }
 
 .formCard,
@@ -467,16 +472,8 @@
   overflow-wrap: anywhere;
 }
 
-.quoteTableWrap {
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-color: #48678366 transparent;
-  scrollbar-width: thin;
-}
-
 .quoteTable {
   width: 100%;
-  min-width: 470px;
   border-collapse: collapse;
   table-layout: fixed;
   color: #d2deea;
@@ -484,16 +481,16 @@
 }
 
 .quoteColumnItem {
-  width: 46%;
+  width: 34%;
 }
 
 .quoteColumnQuantity {
-  width: 10%;
+  width: 12%;
 }
 
 .quoteColumnPrice,
 .quoteColumnAmount {
-  width: 22%;
+  width: 27%;
 }
 
 .quoteTable th,
@@ -510,7 +507,7 @@
   font-weight: 500;
   line-height: 1.35;
   text-align: left;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .quoteTable thead th:nth-child(2),
@@ -555,7 +552,7 @@
 .quoteCellPrice,
 .quoteCellAmount {
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .quoteTable tfoot th,
@@ -581,7 +578,6 @@
   font-size: 16px;
   font-weight: 500;
   letter-spacing: -.01em;
-  white-space: nowrap;
 }
 
 .quoteFacts {
@@ -744,7 +740,7 @@
 }
 
 .summaryFacts {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -818,7 +814,8 @@
     min-height: auto;
   }
 
-  .layout {
+  .layout,
+  .layout[data-confirmed] {
     grid-template-columns: minmax(0, 1fr);
     flex: initial;
     min-height: auto;
@@ -838,15 +835,30 @@
   }
 }
 
+@container buyer-confirmation (max-width: 37rem) {
+  .layout[data-confirmed] {
+    grid-template-columns: minmax(0, 1fr);
+    flex: initial;
+  }
+
+  .layout[data-confirmed] > :is(.formCard, .quoteCard) {
+    height: auto;
+  }
+
+  .layout[data-confirmed] .cardBody {
+    overflow: visible;
+  }
+
+  .layout[data-confirmed] .quoteCard {
+    order: 0;
+  }
+}
+
 @media (max-width: 620px) {
   .formCard,
   .quoteCard {
     padding: 16px;
     border-radius: 10px;
-  }
-
-  .summaryFacts {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .sharedFooter {

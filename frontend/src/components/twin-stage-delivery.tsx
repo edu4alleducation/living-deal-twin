@@ -25,8 +25,6 @@ type PlanBody = Schemas["DeliveryPlanEdit"];
 type Milestone = "inspection" | "dispatch" | "arrival";
 type MilestoneState = "done" | "current" | "future";
 type PreparationMode = "inspection" | "dispatch";
-const DELIVERY_TABS = ["overview", "inspection", "dispatch"] as const;
-type DeliveryTab = typeof DELIVERY_TABS[number];
 
 type PlanValues = {
   readyAt: string;
@@ -406,14 +404,9 @@ export function TwinDeliveryStage({
   const [selectedMilestone, setSelectedMilestone] = useState<Milestone>("inspection");
   const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
-  const [preparation, setPreparation] = useState<PreparationMode | null>(initialChecklist ? "inspection" : null);
-  const [deliveryTab, setDeliveryTab] = useState<DeliveryTab>(initialChecklist ? "inspection" : "overview");
-  useEffect(() => {
-    if (!navigation?.section) return;
-    const checklist = navigation.section === "inspection";
-    setDeliveryTab(checklist ? "inspection" : "overview");
-    if (checklist) setPreparation("inspection");
-  }, [navigation]);
+  const [preparation, setPreparation] = useState<PreparationMode | null>(initialChecklist && !inDrawer ? "inspection" : null);
+  const [dispatchBeforeSchedule, setDispatchBeforeSchedule] = useState(false);
+  const checklistRef = useRef<HTMLElement>(null);
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
   const [actualDate, setActualDate] = useState("");
   const [actualError, setActualError] = useState("");
@@ -1026,6 +1019,9 @@ export function TwinDeliveryStage({
         {inDrawer && currentStep}
         {inDrawer && optionsPanel}
         {(!inDrawer || showMilestoneDetails) && selectedDetail()}
+        {inDrawer && data?.record.order && <div hidden={selectedMilestone === "arrival"}>
+          {renderPreparation(selectedMilestone === "arrival" ? "dispatch" : selectedMilestone)}
+        </div>}
         {(!inDrawer || completed) && <footer className={styles.completionFooter}>
           <div>{completed ? <><strong>交付已完成</strong><small>实际到货 {displayTime(actualArrival?.actual_at ?? actualArrival?.actual_date)}</small></> : null}{archiveError ? <small role="alert">{archiveError}</small> : null}</div>
           <div className={styles.completionActions}>
@@ -1113,11 +1109,32 @@ export function TwinDeliveryStage({
         </> : null}
         <div className={styles.modalActions}><Button type="submit" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy || (actualModal === "dispatch" ? !isSuccessful("inspection", actualInspection) : actualModal === "arrival" ? !isSuccessful("dispatch", actualDispatch) : false)}>保存{milestoneTitle(actualModal)}结果</Button><Button type="button" className={styles.secondaryButton} onClick={closeActual}>取消</Button></div>
       </form>;
-  const preparationForm = preparation && <TwinDeliveryPreparation key={releaseKey} dealId={deal.id} releaseNumber={activeRelease} mode={preparation}
-    editable={editable && !completed} onSave={updated => {
-      state.setData(updated);
-      onChanged();
-    }} />;
+  function preparationForm(mode: PreparationMode) {
+    return <TwinDeliveryPreparation key={releaseKey} dealId={deal.id} releaseNumber={activeRelease} mode={mode}
+      editable={editable && !completed} onSave={updated => {
+        state.setData(updated);
+        onChanged();
+      }} />;
+  }
+
+  function renderPreparation(mode: PreparationMode) {
+    const title = mode === "inspection" ? "验收清单" : "发运单据";
+    const heading = `${formId}-${mode}-preparation`;
+    return <section className={styles.milestonePreparation} aria-labelledby={heading}
+      ref={mode === "inspection" ? checklistRef : undefined}>
+      <h3 id={heading}>{title}</h3>
+      {preparationForm(mode)}
+    </section>;
+  }
+
+  useEffect(() => {
+    if (navigation?.section !== "inspection") return;
+    setSelectedMilestone("inspection");
+    setActualModal(null);
+    const frame = requestAnimationFrame(() => checklistRef.current?.scrollIntoView({ block: "nearest" }));
+    return () => cancelAnimationFrame(frame);
+  }, [navigation]);
+
   function closeEdit() {
     setEditingMilestone(null);
     setEditDraft(null);
@@ -1224,7 +1241,18 @@ export function TwinDeliveryStage({
       <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("dispatch")}>发运单据</Button>
     </div>}
     {inDrawer && actualModal ? actualForm : showPlanning ? renderPlanning() : renderTimeline()}
-    {inDrawer && showPlanning && !actualModal && <div className={styles.guidedActionRow}>{planningActions}</div>}
+    {inDrawer && showPlanning && !actualModal && <>
+      <div className={styles.guidedActionRow}>{planningActions}</div>
+      {data?.record.order && <>
+        {renderPreparation("inspection")}
+        <details className={styles.milestonePreparation} onToggle={event => {
+          if (event.currentTarget.open) setDispatchBeforeSchedule(true);
+        }}>
+          <summary>发运单据</summary>
+          {dispatchBeforeSchedule && preparationForm("dispatch")}
+        </details>
+      </>}
+    </>}
     {!inDrawer && canShowChanges && <details className={styles.deliveryActionBox}><summary>处理变更</summary>{deliveryPrompts}</details>}
     {!inDrawer && optionsPanel}
     {actionPanel === "eta" && <form className={styles.deliveryActionBox} onSubmit={saveCarrierEta}>
@@ -1238,7 +1266,7 @@ export function TwinDeliveryStage({
     {actionError && <p role="alert" className={styles.inlineError}>{actionError}</p>}
     {topic && (actionPanel || actualModal || editingMilestone) && <DeliveryActionSources key={`${deal.id}:${topic}`} dealId={deal.id} topic={topic} />}
     {!inDrawer && preparation && <Modal wide title={preparation === "inspection" ? "验收清单" : "发运单据"} close={() => setPreparation(null)}>
-      {preparationForm}
+      {preparationForm(preparation)}
     </Modal>}
     {recordsOpen ? <Modal title="交付记录" close={() => setRecordsOpen(false)}>
       {renderHistorySection("inspection")}
@@ -1260,47 +1288,10 @@ export function TwinDeliveryStage({
     {!inDrawer && actualModal && <Modal title={`记录${milestoneTitle(actualModal)}结果`} close={closeActual}>{actualForm}</Modal>}
   </div>;
   if (!inDrawer) return screen;
-  function selectDeliveryTab(tab: DeliveryTab) {
-    setDeliveryTab(tab);
-    if (tab !== "overview") setPreparation(tab);
-  }
-  const hasDeliveryTabs = Boolean(data?.record.order);
-  const tabLabels: Record<DeliveryTab, string> = {
-    overview: showPlanning ? "交付安排" : "交付进度",
-    inspection: "验收清单",
-    dispatch: "发运单据",
-  };
   return <section aria-label="交付工作区">
-      {actualModal && deliveryTab === "overview" && <header className={styles.header}>
-        <h2>记录{milestoneTitle(actualModal)}结果</h2>
-      </header>}
-      {hasDeliveryTabs ? <>
-        <div className={styles.deliveryTabs} role="tablist" aria-label="交付视图">
-          {DELIVERY_TABS.map((tab, index) => <button key={tab} type="button" role="tab"
-            className={styles.deliveryTab} id={`${formId}-delivery-${tab}`}
-            aria-controls={`${formId}-delivery-panel`} aria-selected={deliveryTab === tab}
-            tabIndex={deliveryTab === tab ? 0 : -1} onClick={() => selectDeliveryTab(tab)} onKeyDown={event => {
-              const last = DELIVERY_TABS.length - 1;
-              let nextIndex;
-              switch (event.key) {
-                case "Home": nextIndex = 0; break;
-                case "End": nextIndex = last; break;
-                case "ArrowLeft": nextIndex = index === 0 ? last : index - 1; break;
-                case "ArrowRight": nextIndex = index === last ? 0 : index + 1; break;
-                default: return;
-              }
-              event.preventDefault();
-              const next = DELIVERY_TABS[nextIndex];
-              selectDeliveryTab(next);
-              document.getElementById(`${formId}-delivery-${next}`)?.focus();
-            }}>{tabLabels[tab]}</button>)}
-        </div>
-        <div id={`${formId}-delivery-panel`} role="tabpanel" aria-labelledby={`${formId}-delivery-${deliveryTab}`} tabIndex={0}>
-          <div hidden={deliveryTab !== "overview"}>{screen}</div>
-          <div className={styles.preparationPanel} hidden={deliveryTab === "overview"}>
-            {preparationForm}
-          </div>
-        </div>
-      </> : screen}
+    {actualModal && <header className={styles.header}>
+      <h2>记录{milestoneTitle(actualModal)}结果</h2>
+    </header>}
+    {screen}
   </section>;
 }
