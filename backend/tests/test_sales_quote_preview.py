@@ -182,7 +182,8 @@ def test_generated_previews_and_feishu_buyer_proof_share_the_deal_chat(webhooks,
     assert ["已生成" in item["content"] for item in messages] == [True, False]
     assert "已重新生成" in messages[-1]["content"]
     assert "EUR 16,400.00" in messages[-1]["content"]
-    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 4
+    assert sum("我已提交生成报价预览。" in item["content"] for item in deliveries) == 2
     assert "已重新生成" in deliveries[-1]["content"]
     assert "stage=quote" in deliveries[-1]["content"]
 
@@ -232,6 +233,7 @@ def test_generated_previews_and_feishu_buyer_proof_share_the_deal_chat(webhooks,
     assert "第 2 批 · 验收通过" in reply["content"]
     assert "上传仓库包装表 PDF" in reply["content"]
     assert reply["details"]["sources"][0]["url"].endswith("stage=delivery&release=2")
-    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert "第 2 批 · 验收通过" in deliveries[-2]["content"]
     assert "第 2 批 · 验收通过" in deliveries[-1]["content"]
     assert "stage=delivery&release=2" in deliveries[-1]["content"]

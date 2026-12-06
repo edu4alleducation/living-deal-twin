@@ -2415,11 +2415,15 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         assert key == expected, response.json()
         return response.json()
 
-    def web_notice(title, thread=anchor):
+    def web_notice(title, thread=anchor, action=None):
         start = len(deliveries)
-        result = client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()
-        assert result["delivered"] == 1, result
-        assert len(deliveries) == start + 1
+        count = 2 if action else 1
+        result = client.post(f"{ROOT}/drain?limit={count}", headers=DRAIN_AUTH).json()
+        assert result["delivered"] == count, result
+        assert len(deliveries) == start + count
+        if action:
+            assert action in deliveries[start]["content"]
+            assert deliveries[start]["reply_to"] == thread
         assert title in deliveries[-1]["content"]
         with sessions() as db:
             sent = db.scalar(select(FeishuInbox).where(
@@ -2439,12 +2443,13 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         {"label": "周三截货", "cutoff": at(25, 14), "departure": at(25, 17), "arrival": at(26, 12)},
     ])):
         thread = anchor if case == twin else other_anchor
+        assert client.post("/api/v1/chat/conversations", json={"deal_id": case}).status_code == 200
         approved = decision(case, "approve_quote", "awaiting_buyer")
         assert approved["record"]["quote"]["actor"] == str(DEMO_USER_ID)
-        web_notice("报价已批准", thread)
+        web_notice("报价已批准", thread, "我已批准报价。")
         confirmed = decision(case, "confirm_buyer", "ongoing")
         assert confirmed["record"]["order"]["actor"] == str(DEMO_USER_ID)
-        web_notice("买方已接受", thread)
+        web_notice("买方已接受", thread, "我已确认买方接受。")
         saved = client.put(f"/api/v1/deals/{case}/delivery", json={
             "base_revision": confirmed["revision"],
             "inputs": {
@@ -2454,7 +2459,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
             },
         })
         assert saved.status_code == 200, saved.json()
-        web_notice("验收待安排", thread)
+        web_notice("验收待安排", thread, "我已提交交付安排。")
 
     hours = client.get("/api/v1/delivery/schedule").json()["working_hours"]
     assert client.put("/api/v1/delivery/working-hours", json={
