@@ -1,6 +1,6 @@
 """Play Le Havre from pending checks to a booked inspection using website routes."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from build_le_havre_evidence import REGISTRATION
@@ -11,10 +11,11 @@ TITLE = "勒阿弗尔罐区柴油消防泵交付 · HL-F160D"
 
 
 def window(day, hour):
+    start = datetime(2026, 12, 28 + day, hour, tzinfo=BEIJING)
     return {
         "label": "泵组验收台",
-        "start": datetime(2026, 12, day, hour, tzinfo=BEIJING).isoformat(),
-        "end": datetime(2026, 12, day, hour + 2, tzinfo=BEIJING).isoformat(),
+        "start": start.isoformat(),
+        "end": (start + timedelta(hours=2)).isoformat(),
     }
 
 
@@ -47,15 +48,15 @@ def run(replay, folder, chat, deal):
 
     inputs = {
         "ready_at": BENCH_WINDOWS[1]["start"],
-        "due_at": "2026-12-05T09:00:00+08:00",
+        "due_at": "2027-01-02T09:00:00+08:00",
         "test_minutes": 90,
         "release_minutes": 30,
         "buyer_timezone": "Europe/Paris",
         "freight": [{
             "label": "预留交接计划",
-            "cutoff": "2026-12-02T15:30:00+08:00",
-            "departure": "2026-12-02T17:00:00+08:00",
-            "arrival": "2026-12-05T09:00:00+08:00",
+            "cutoff": "2026-12-30T15:30:00+08:00",
+            "departure": "2026-12-30T17:00:00+08:00",
+            "arrival": "2027-01-02T09:00:00+08:00",
         }],
     }
     replay.verify_question(chat, "这单现在是什么状态？买方身份还缺什么？", ("买方身份核实",))
@@ -141,7 +142,7 @@ def run(replay, folder, chat, deal):
     if accepted["phase"] != "ongoing" or accepted["exceptions"] or accepted["record"]["inputs"]:
         raise RuntimeError("Accepted order must be clear and unscheduled before planning.")
     record(replay, folder, chat, deal, "LP-26-063-inspection-plan.pdf",
-           "QA 给了 12 月 2 日 13 点的现场验收安排，请留档。实际测试当天再记录。")
+           "QA 给了 12 月 30 日 13 点的现场验收安排，请留档。实际测试当天再记录。")
     schedule_path = f"{PREFIX}/delivery/schedule"
     slots = replay.request("GET", schedule_path)["slots"]
     merged = {datetime.fromisoformat(slot["start"]):slot for slot in [*slots, *BENCH_WINDOWS]}

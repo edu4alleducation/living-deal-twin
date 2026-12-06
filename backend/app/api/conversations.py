@@ -548,7 +548,7 @@ def send_message(
     request_id: UUID = Form(),
     text: str = Form(default="", max_length=4000),
     task: str = Form(default="", max_length=500),
-    action: Literal["message", "report_delay"] = Form(default="message"),
+    action: Literal["message", "report_delay", "delivery_help"] = Form(default="message"),
     release_number: int | None = Form(default=None, ge=1, le=9999),
     file: UploadFile | None = File(default=None),
     actor: Identity = Depends(get_current_identity),
@@ -570,7 +570,7 @@ def send_message(
             raise APIError(422, "invalid_pdf", "请上传 3 MB 以内的 PDF。")
         filename = (file.filename or "资料.pdf").replace("\\", "/").rsplit("/", 1)[-1][:180]
         attachment = (filename, data)
-    if action == "report_delay":
+    if action in {"report_delay", "delivery_help"}:
         require_editor(actor)
         if not conversation.deal_id or not text or attachment:
             raise APIError(422, "delay_report_required", "请在商机对话中说明验收变更。")

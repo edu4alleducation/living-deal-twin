@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { components } from "../../src/lib/generated/api";
 import type { DealDetail } from "../../src/lib/product-api/types";
 
 test("chat Twin preview keeps its identity and tabs fixed while long details scroll", async ({ page }, testInfo) => {
@@ -1012,4 +1013,53 @@ test("the Feishu picker opens an existing deal discussion without linking or pos
   await option.click();
   await expect(page.getByRole("status")).toHaveText("此商机的飞书讨论尚未同步。");
   await expect(page.getByRole("button", { name: "创建飞书讨论" })).toHaveCount(0);
+});
+
+test("the delivery drawer prefills an example and submits only the edited message", async ({ page }) => {
+  const initial = await (await page.request.get("/api/v1/delivery/schedule")).json() as components["schemas"]["SharedSchedule"];
+  const order = initial.orders.find(item => item.assignment && !item.release_number);
+  if (!order) throw new Error("The delivery fixture needs a scheduled order.");
+  const dealId = order.deal_id;
+  const chatId = "00000000-0000-4000-8000-000000000385";
+  const prompt = "The buyer's witness is stuck in transit and can't attend the factory test.";
+  const opening = {
+    role: "assistant", position: 1, content: "已安排验收。",
+    details: { delivery_event: "buyer_confirmed", workflow_step: "delivery" },
+  };
+  let sent = 0;
+  const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [opening, ...(sent ? [
+    { role: "user", position: 2, content: prompt, details: { action: "delivery_help" } },
+    { role: "assistant", position: 3, content: "建议改为视频验收", details: {
+      delivery_help_position: 2, sections: [{ label: "现场备选", text: "改期会晚于买方到货期限。" }],
+    } },
+  ] : [])] });
+  await page.route("**/api/v1/**", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+  });
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
+    headers: { "x-data-source": "backend" },
+    json: { record: order.record, revision: order.revision, phase: "ongoing", blockers: [] },
+  }));
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}`, route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
+    sent += 1;
+    expect(route.request().postData()).toContain(prompt);
+    expect(route.request().postData()).toContain("delivery_help");
+    return route.fulfill({ json: feed(), status: 202 });
+  });
+
+  await page.goto(`/?deal=${dealId}&stage=delivery`);
+  await page.getByRole("button", { name: /^(打开交付|查看交付安排)$/ }).click();
+  const assistant = page.getByRole("region", { name: "知球交付协助" });
+  const input = assistant.getByRole("textbox");
+  await assistant.getByRole("button", { name: "试填示例" }).click();
+  await expect(input).toHaveValue(/无法按原定时间到场/);
+  expect(sent).toBe(0);
+  await input.fill(prompt);
+  await assistant.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(assistant.getByText("建议改为视频验收")).toBeVisible();
+  await expect(assistant.getByText("改期会晚于买方到货期限。")).toBeVisible();
+  expect(sent).toBe(1);
 });

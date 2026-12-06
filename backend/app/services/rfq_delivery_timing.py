@@ -18,6 +18,9 @@ AVAILABILITY = re.compile(
     r"^(?:buyer available for factory inspection|buyer inspection availability|"
     r"buyer witness window|买方可验收时段|买方验收窗口)\b\s*[:：|]?\s*(.*)$", re.I,
 )
+BACKUP_AVAILABILITY = re.compile(
+    r"^(?:backup buyer inspection window|备选买方验收窗口)\b\s*[:：|]?\s*(.*)$", re.I,
+)
 WINDOW = re.compile(rf"({STAMP})\s*(?:to\b|至|–|—|\s-\s)\s*({STAMP}|{TIME})", re.I)
 OFFSET = re.compile(r"\b(?:UTC|GMT)\s*([+-]\d{2}:\d{2})\b", re.I)
 ZONE = re.compile(r"\b(?:schedule timezone|all times in|times are shown in)\s*[:：]?\s*([A-Za-z_]+/[A-Za-z_]+)\b", re.I)
@@ -59,6 +62,7 @@ def _timestamp(value: str, zone: tzinfo | None) -> datetime | None:
 def parse_buyer_delivery_timing(parsed: ParsedEvidence) -> dict[str, str]:
     deadlines: set[datetime] = set()
     windows: set[tuple[datetime, datetime]] = set()
+    backups: set[tuple[datetime, datetime]] = set()
     default_zone = _page_zone(parsed.passage or "")
     for _, text in parsed.pages:
         zone = _page_zone(text) or default_zone
@@ -69,14 +73,14 @@ def parse_buyer_delivery_timing(parsed: ParsedEvidence) -> dict[str, str]:
                 value = re.fullmatch(STAMP, match[1] or following, re.I)
                 if value and (deadline := _timestamp(value[0], zone)):
                     deadlines.add(deadline)
-            elif match := AVAILABILITY.fullmatch(line):
+            elif match := (AVAILABILITY.fullmatch(line) or BACKUP_AVAILABILITY.fullmatch(line)):
                 interval = WINDOW.fullmatch(match[1] or following)
                 if interval and (start := _timestamp(interval[1], zone)):
                     end_value = interval[2]
                     if not re.match(DATE, end_value):
                         end_value = f"{start.date()} {end_value}"
                     if (end := _timestamp(end_value, start.tzinfo)) and end > start:
-                        windows.add((start, end))
+                        (backups if BACKUP_AVAILABILITY.fullmatch(line) else windows).add((start, end))
 
     timing = {}
     if len(deadlines) == 1:
@@ -85,4 +89,8 @@ def parse_buyer_delivery_timing(parsed: ParsedEvidence) -> dict[str, str]:
         start, end = next(iter(windows))
         if not deadlines or (len(deadlines) == 1 and end <= next(iter(deadlines))):
             timing.update(buyer_available_from=start.isoformat(), buyer_available_until=end.isoformat())
+            if len(backups) == 1:
+                backup_start, backup_end = next(iter(backups))
+                if backup_start >= end:
+                    timing.update(buyer_backup_from=backup_start.isoformat(), buyer_backup_until=backup_end.isoformat())
     return timing

@@ -26,7 +26,7 @@ REGISTRY = "https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?L
 CASE = "PCE-2612"
 RADIO_MODEL = "AWK-1137C-EU"
 RADIO_SOURCE = "https://www.moxa.com/en/products/industrial-network-infrastructure/wireless-ap-bridge-client/wlan-ap-bridge-client/awk-1137c-series"
-DEMO_RECEIPT_DATE = date(2026, 12, 6)
+DEMO_RECEIPT_DATE = date(2026, 12, 29)
 NOTICE = "Internal review copy. Not for filing."
 CATALOGUE = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
 
@@ -47,7 +47,7 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             f"Buyer legal name: {BUYER} | Delivery country: Germany",
             f"Buyer contact: {CONTACT} / Purchasing coordinator",
             "Contact listed for document routing. Purchasing authority remains unconfirmed.",
-            "Issue: 02 December 2026 | Revision: 01 | Purchasing file: Fire-water renewal",
+            "Issue: 27 December 2026 | Revision: 01 | Purchasing file: Fire-water renewal",
             "Delivery terms: DAP Meschede, Germany.",
             *((f"Buyer / Bill-to address: {BUYER_ADDRESS}",
                f"Consignee: {BUYER}",
@@ -92,8 +92,9 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
         *((("Buyer scheduling requirements", (
             "Times are shown in Beijing time (UTC+08:00). The buyer's local time zone is Europe/Berlin.",
             table(("Scheduling field", "Value"), (
-                ("Buyer available for factory inspection", "2026-12-07 15:00 to 16:30"),
-                ("Buyer delivery deadline", "2026-12-09 17:00"),
+                ("Buyer available for factory inspection", "2026-12-28 15:00 to 16:30"),
+                ("Backup buyer inspection window", "2026-12-29 15:00 to 16:30"),
+                ("Buyer delivery deadline", "2026-12-30 17:00"),
             ), (2.2, 2.7)),
         )),) if not wireless_monitoring else ()),
     ), style="buyer")
@@ -215,6 +216,10 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             NOTICE, f"Buyer: {BUYER}", f"Shipment reference: {CASE}",
             f"Purchase order: PO-{CASE}",
             "Ordered: 2 HL-F160 pumps",
+            "Rehearsal quotation reference: Q-PCE-2612-R01",
+            "Unit price: EUR 8,200.00 | Buyer freight: EUR 1,850.00 | Net total: EUR 18,250.00",
+            "Payment terms: 30% advance and 70% against the factory inspection report before dispatch.",
+            "Date signed: 2026-12-27",
             "The buyer accepts the quotation for two HL-F160 electric vertical turbine fire pump assemblies.",
             table(("Line", "Description", "Quantity", "Delivery term"), (
                 ("001", "HL-F160 electric vertical turbine assembly", "2 EA", "DAP Meschede"),
@@ -234,8 +239,8 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             "Received by: Site receiving desk",
             "The receiving desk recorded both pumps in full, with no shortages or visible damage.",
             table(("PO line", "Model", "Unit tag", "Received", "Condition on arrival"), (
-                ("001", "HL-F160", "PCE-160-A", "1 EA", "Packaging intact"),
-                ("001", "HL-F160", "PCE-160-B", "1 EA", "Packaging intact"),
+                ("001", "HL-F160", "PCE-160-01", "1 EA", "Packaging intact"),
+                ("001", "HL-F160", "PCE-160-02", "1 EA", "Packaging intact"),
             ), (0.6, 0.9, 1.5, 0.8, 1.8)),
             "Quantity check: two ordered and two received. No shortages, visible transit damage or packaging exceptions were recorded.",
             "Receipt establishes physical receipt and count. Commissioning and final site acceptance are tracked separately.",

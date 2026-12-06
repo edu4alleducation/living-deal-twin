@@ -135,6 +135,8 @@ class DeliveryInputs(StrictModel):
     departure_at: AwareDatetime | None = None
     buyer_available_from: AwareDatetime | None = None
     buyer_available_until: AwareDatetime | None = None
+    buyer_backup_from: AwareDatetime | None = None
+    buyer_backup_until: AwareDatetime | None = None
     buyer_timezone: str | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
@@ -151,6 +153,12 @@ class DeliveryInputs(StrictModel):
             raise ValueError("截货时间不能早于备货时间。")
         if self.departure_at is not None and self.departure_at < self.ready_at:
             raise ValueError("固定发运时间不能早于备货时间。")
+        if (self.buyer_backup_from or self.buyer_backup_until) and (
+            not self.buyer_backup_from or not self.buyer_backup_until
+            or self.buyer_backup_until <= self.buyer_backup_from
+            or (self.buyer_available_until and self.buyer_backup_from < self.buyer_available_until)
+        ):
+            raise ValueError("备选验收窗口须完整且晚于原时段。")
         return self
 
     @field_validator("buyer_timezone")
@@ -430,6 +438,8 @@ class DeliveryPlanDefaults(StrictModel):
     due_at: AwareDatetime | None = None
     buyer_available_from: AwareDatetime | None = None
     buyer_available_until: AwareDatetime | None = None
+    buyer_backup_from: AwareDatetime | None = None
+    buyer_backup_until: AwareDatetime | None = None
 
 
 class DeliveryCase(StrictModel):
@@ -1663,6 +1673,14 @@ def confirm_reschedule(order: ScheduledOrder, target: TestSlot, receipt: Receipt
         Reschedule(previous=old, confirmed=target, receipt=receipt, disruption=order.record.disruption)
     )
     order.record.disruption = None
+    inputs = order.record.inputs
+    if inputs and inputs.buyer_backup_from and target.start >= inputs.buyer_backup_from:
+        order.record.inputs = inputs.model_copy(update={
+            "buyer_available_from": inputs.buyer_backup_from,
+            "buyer_available_until": inputs.buyer_backup_until,
+            "buyer_backup_from": None,
+            "buyer_backup_until": None,
+        })
     return True
 
 
@@ -1866,6 +1884,12 @@ def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, Deliver
         if not previous:
             continue
         onsite = order.model_copy(update={"record": order.record.model_copy(update={"disruption": None})})
+        inputs = order.record.inputs
+        if order.record.disruption and inputs and inputs.buyer_backup_from:
+            onsite.record.inputs = inputs.model_copy(update={
+                "buyer_available_from": inputs.buyer_backup_from,
+                "buyer_available_until": inputs.buyer_backup_until,
+            })
         for slot in available:
             if slot.same_window(previous):
                 continue

@@ -560,6 +560,7 @@ def apply_recovery_decision(
         )
         kind = f"delivery.remote_{party}_{'declined' if decline_qa else 'confirmed'}"
     if changed:
+        plan.inputs = order.record.inputs
         plan.disruption = order.record.disruption
         plan.reschedules = order.record.reschedules
         plan.onsite_restorations = order.record.onsite_restorations

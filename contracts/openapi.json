@@ -663,7 +663,8 @@
             "default": "message",
             "enum": [
               "message",
-              "report_delay"
+              "report_delay",
+              "delivery_help"
             ],
             "title": "Action",
             "type": "string"
@@ -3507,6 +3508,30 @@
             ],
             "title": "Buyer Available Until"
           },
+          "buyer_backup_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Backup From"
+          },
+          "buyer_backup_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Backup Until"
+          },
           "buyer_timezone": {
             "anyOf": [
               {
@@ -3623,6 +3648,30 @@
               }
             ],
             "title": "Buyer Available Until"
+          },
+          "buyer_backup_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Backup From"
+          },
+          "buyer_backup_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Backup Until"
           },
           "due_at": {
             "anyOf": [

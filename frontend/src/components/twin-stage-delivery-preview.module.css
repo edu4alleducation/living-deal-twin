@@ -1417,3 +1417,45 @@
 .preparationPanel {
   padding-block: 4px;
 }
+
+.deliveryAssistant {
+  margin-top: 16px;
+}
+
+.deliveryAssistant form,
+.deliveryAssistant dl {
+  display: grid;
+  gap: 8px;
+}
+
+.deliveryAssistant p,
+.deliveryAssistant dd {
+  margin: 4px 0 12px;
+  white-space: pre-wrap;
+}
+
+.deliveryAssistant a {
+  color: #acd4fa;
+  text-decoration: underline;
+}
+
+.assistantInput {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.assistantInput input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid #3b5267;
+  border-radius: 8px;
+  background: #182433;
+  color: inherit;
+  font: inherit;
+}
+
+.deliveryAssistant form > button {
+  justify-self: start;
+}

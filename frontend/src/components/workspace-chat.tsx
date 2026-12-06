@@ -284,7 +284,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const confirmationUrl = order?.confirmation_document_id && dealId
     ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
     : null;
-  const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
+  const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting"
+    && item.details?.action !== "delivery_help" && typeof item.details?.delivery_help_position !== "number");
   const buyerEvent = visibleItems?.findLast(item => item.details?.delivery_event === "buyer_confirmed");
   const issuedQuotes = delivery?.record.sales_offers ?? [];
   const historicalQuotes = new Map<number | undefined, IssuedQuote[]>();

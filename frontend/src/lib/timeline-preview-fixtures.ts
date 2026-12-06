@@ -85,9 +85,9 @@ const purchaseItems = [
 function singleFixture(): TimelinePreviewFixture {
   const deal = previewDeal("10000000-0000-4000-8000-000000000002", "HL-F160 · 华东设备采购询盘", "preparing_quote");
   const items = [
-    activity("preview-single-opened", "deal.opened", "2026-12-02T08:10:00+08:00", 1, "采购询盘已创建"),
-    activity("preview-single-purchase", "enquiry.purchase_schedule", "2026-12-02T08:10:34+08:00", 2, "采购明细已记录", { items: purchaseItems }),
-    activity("preview-single-evidence", "evidence.accepted", "2026-12-02T08:11:08+08:00", 3, "采购规格证据已接受", {
+    activity("preview-single-opened", "deal.opened", "2026-12-30T08:10:00+08:00", 1, "采购询盘已创建"),
+    activity("preview-single-purchase", "enquiry.purchase_schedule", "2026-12-30T08:10:34+08:00", 2, "采购明细已记录", { items: purchaseItems }),
+    activity("preview-single-evidence", "evidence.accepted", "2026-12-30T08:11:08+08:00", 3, "采购规格证据已接受", {
       review_reason: "型号、数量与交期条件已核对",
     }),
   ];
@@ -103,33 +103,33 @@ function singleFixture(): TimelinePreviewFixture {
 
 const originalSlot: Schemas["TestSlot"] = {
   label: "原定现场验收",
-  start: "2026-12-05T09:00:00+08:00",
-  end: "2026-12-05T11:00:00+08:00",
+  start: "2027-01-02T09:00:00+08:00",
+  end: "2027-01-02T11:00:00+08:00",
 };
 
 const recoverySlot: Schemas["TestSlot"] = {
   label: "可改期现场验收",
-  start: "2026-12-05T15:00:00+08:00",
-  end: "2026-12-05T17:00:00+08:00",
+  start: "2027-01-02T15:00:00+08:00",
+  end: "2027-01-02T17:00:00+08:00",
 };
 
 const freight: Schemas["Freight"] = {
   label: "优先空运",
-  departure: "2026-12-05T12:00:00+08:00",
-  arrival: "2026-12-06T13:00:00+08:00",
-  cutoff: "2026-12-05T11:30:00+08:00",
+  departure: "2027-01-02T12:00:00+08:00",
+  arrival: "2027-01-03T13:00:00+08:00",
+  cutoff: "2027-01-02T11:30:00+08:00",
   cost: 180,
 };
 
 function branchesFixture(): TimelinePreviewFixture {
   const deal = previewDeal("10000000-0000-4000-8000-000000000003", "HL-F160 · 验收安排出现变更", "won");
-  const quoteAt = "2026-12-02T08:12:00+08:00";
-  const orderAt = "2026-12-02T08:13:00+08:00";
-  const unavailableAt = "2026-12-02T08:14:12+08:00";
+  const quoteAt = "2026-12-30T08:12:00+08:00";
+  const orderAt = "2026-12-30T08:13:00+08:00";
+  const unavailableAt = "2026-12-30T08:14:12+08:00";
   const record: Schemas["DeliveryRecord"] = {
     inputs: {
-      ready_at: "2026-12-04T08:00:00+08:00",
-      due_at: "2026-12-06T18:00:00+08:00",
+      ready_at: "2027-01-01T08:00:00+08:00",
+      due_at: "2027-01-03T18:00:00+08:00",
       release_minutes: 30,
       test_minutes: 120,
       freight: [freight],
@@ -184,7 +184,7 @@ function branchesFixture(): TimelinePreviewFixture {
           lateness_seconds: 3 * 60 * 60,
           test_end: recoverySlot.end,
           slot: recoverySlot,
-          freight: { ...freight, cutoff: "2026-12-05T17:30:00+08:00", departure: "2026-12-05T18:00:00+08:00", arrival: "2026-12-06T21:00:00+08:00" },
+          freight: { ...freight, cutoff: "2027-01-02T17:30:00+08:00", departure: "2027-01-02T18:00:00+08:00", arrival: "2027-01-03T21:00:00+08:00" },
         },
       },
     ],

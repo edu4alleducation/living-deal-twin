@@ -2486,7 +2486,7 @@ export interface components {
              * @default message
              * @enum {string}
              */
-            action: "message" | "report_delay";
+            action: "message" | "report_delay" | "delivery_help";
             /** File */
             file?: string | null;
             /** Release Number */
@@ -3378,6 +3378,10 @@ export interface components {
             buyer_available_from?: string | null;
             /** Buyer Available Until */
             buyer_available_until?: string | null;
+            /** Buyer Backup From */
+            buyer_backup_from?: string | null;
+            /** Buyer Backup Until */
+            buyer_backup_until?: string | null;
             /** Buyer Timezone */
             buyer_timezone?: string | null;
             /** Cargo Cutoff */
@@ -3412,6 +3416,10 @@ export interface components {
             buyer_available_from?: string | null;
             /** Buyer Available Until */
             buyer_available_until?: string | null;
+            /** Buyer Backup From */
+            buyer_backup_from?: string | null;
+            /** Buyer Backup Until */
+            buyer_backup_until?: string | null;
             /** Due At */
             due_at?: string | null;
             /** Test Minutes */

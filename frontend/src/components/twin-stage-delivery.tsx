@@ -11,6 +11,7 @@ import { InspectionScheduleDrawer } from "./inspection-schedule-drawer";
 import { ScheduleImpact, useDeliveryPlanSave } from "./delivery-plan-save";
 import { useDeliveryCase } from "./delivery-workspace";
 import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
+import { DeliveryAssistant } from "./delivery-assistant";
 import { DeliveryReceiptPicker } from "./twin-stage-delivery-receipt-picker";
 import handoverStyles from "./twin-stage-handover.module.css";
 import styles from "./twin-stage-delivery-preview.module.css";
@@ -36,6 +37,10 @@ type PlanValues = {
   releaseMinutes: string;
   buyerAvailableFrom: string;
   buyerAvailableUntil: string;
+  buyerBackupFrom?: string | null;
+  buyerBackupUntil?: string | null;
+  backupCutoff?: string;
+  backupDeparture?: string;
   transitHours: string;
   cargoCutoff: string;
   departureAt: string;
@@ -161,6 +166,7 @@ function isSuccessful(milestone: Milestone, actual?: ActualMilestone) {
 function planValuesFromInputs(inputs?: Schemas["DeliveryInputs"] | null, selectedFreight?: Schemas["Freight"] | null): PlanValues {
   if (!inputs) return EMPTY_VALUES;
   const freight = selectedFreight ?? inputs.freight[0];
+  const backup = inputs.freight.find(option => option.label === "备选承运班次" && option.departure !== freight?.departure);
   return {
     readyAt: localInput(inputs.ready_at),
     dueAt: localInput(inputs.due_at),
@@ -168,6 +174,10 @@ function planValuesFromInputs(inputs?: Schemas["DeliveryInputs"] | null, selecte
     releaseMinutes: String(inputs.release_minutes ?? 0),
     buyerAvailableFrom: localInput(inputs.buyer_available_from),
     buyerAvailableUntil: localInput(inputs.buyer_available_until),
+    buyerBackupFrom: inputs.buyer_backup_from,
+    buyerBackupUntil: inputs.buyer_backup_until,
+    backupCutoff: localInput(backup?.cutoff),
+    backupDeparture: localInput(backup?.departure),
     transitHours: freight ? String((Date.parse(freight.arrival) - Date.parse(freight.departure)) / 3600000) : inputs.transit_minutes == null ? "" : String(inputs.transit_minutes / 60),
     cargoCutoff: localInput(freight?.cutoff ?? inputs.cargo_cutoff),
     departureAt: localInput(freight?.departure ?? inputs.departure_at),
@@ -205,6 +215,8 @@ function planValuesFromDefaults(data: Schemas["DeliveryCase"]): PlanValues {
     releaseMinutes: String(DEFAULT_PREPARATION_MINUTES),
     buyerAvailableFrom,
     buyerAvailableUntil,
+    buyerBackupFrom: defaults?.buyer_backup_from,
+    buyerBackupUntil: defaults?.buyer_backup_until,
     transitHours: transitHours <= MAX_TRANSIT_HOURS ? String(transitHours) : "",
     cargoCutoff: suggestDispatch ? localInput(new Date(cutoff).toISOString()) : "",
     departureAt: suggestDispatch ? localInput(new Date(departure).toISOString()) : "",
@@ -277,6 +289,24 @@ function planBodyFromValues(
     return { ...option, cutoff: cargoCutoff ?? option.cutoff, departure,
       arrival: transitMinutes == null ? option.arrival : new Date(Date.parse(departure) + transitMinutes * MS_PER_MINUTE).toISOString() };
   });
+  if (values.backupCutoff || values.backupDeparture) {
+    const cutoff = toIso(values.backupCutoff ?? "");
+    const departure = toIso(values.backupDeparture ?? "");
+    if (!cutoff || !departure || !departureAt || !cargoCutoff || !transitMinutes
+        || Date.parse(cutoff) > Date.parse(departure) || Date.parse(departure) <= Date.parse(departureAt)) {
+      return { error: "请填写主班次、备选班次的截货和发运时间，以及预计运输时长。备选发运应晚于主班次。" };
+    }
+    if (!freight.length) {
+      freight.push({ label: "主承运班次", cutoff: cargoCutoff, departure: departureAt,
+        arrival: new Date(Date.parse(departureAt) + transitMinutes * MS_PER_MINUTE).toISOString(), cost: 0 });
+    }
+    const option = { label: "备选承运班次", cutoff, departure,
+      arrival: new Date(Date.parse(departure) + transitMinutes * MS_PER_MINUTE).toISOString(),
+      cost: freight.find(row => row.label === "备选承运班次")?.cost ?? 0 };
+    const index = freight.findIndex(row => row.label === option.label);
+    if (index < 0) freight.push(option);
+    else freight[index] = option;
+  }
   if (!freight.length && transitMinutes === undefined) {
     return { error: "请填写预计运输时长，或保留已有的固定运输选项。" };
   }
@@ -291,6 +321,9 @@ function planBodyFromValues(
     departure_at: departureAt,
     buyer_available_from: buyerAvailableFrom,
     buyer_available_until: buyerAvailableUntil,
+    ...(values.buyerBackupFrom && values.buyerBackupUntil ? {
+      buyer_backup_from: values.buyerBackupFrom, buyer_backup_until: values.buyerBackupUntil,
+    } : {}),
     buyer_timezone: existingInputs?.buyer_timezone ?? undefined,
   };
   return {
@@ -749,6 +782,11 @@ export function TwinDeliveryStage({
                 <InputField label="验收后准备"><div className={styles.inputWithUnit}><input type="number" min="0" step="1" value={values.releaseMinutes} disabled={!editable || planningBusy} onChange={event => updateValue("releaseMinutes", event.target.value)} /><span>分钟</span></div></InputField>
                 <InputField label="截货时间"><input type="datetime-local" value={values.cargoCutoff} disabled={!editable || planningBusy} onChange={event => updateValue("cargoCutoff", event.target.value)} /></InputField>
                 <InputField label="固定发运时间"><input type="datetime-local" value={values.departureAt} disabled={!editable || planningBusy} onChange={event => updateValue("departureAt", event.target.value)} /></InputField>
+                {values.buyerBackupFrom && values.buyerBackupUntil && <>
+                  <small>RFQ 备选验收窗口 {displayTime(values.buyerBackupFrom)}–{displayTime(values.buyerBackupUntil)}</small>
+                  <InputField label="备选班次截货"><input type="datetime-local" value={values.backupCutoff ?? ""} disabled={!editable || planningBusy} onChange={event => updateValue("backupCutoff", event.target.value)} /></InputField>
+                  <InputField label="备选班次发运"><input type="datetime-local" value={values.backupDeparture ?? ""} disabled={!editable || planningBusy} onChange={event => updateValue("backupDeparture", event.target.value)} /></InputField>
+                </>}
               </div>
               {activeFreight.length ? <details className={styles.contextDisclosure}>
                 <summary>保留已保存的固定运输选项</summary>
@@ -937,9 +975,10 @@ export function TwinDeliveryStage({
       {previewAssignment && !planSave.pending && <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy}
         onClick={confirmPlan}>确认交付安排</Button>}
   </> : awaitingRecovery && nextMilestone === "inspection"
-    ? <Button type="button" disabled={!editable || !schedule} onClick={() => { setCalendarMode("manage"); setCalendarOpen(true); }}>处理验收安排</Button>
+    ? inDrawer && editable && assignment && activeRelease === undefined ? null
+      : <Button type="button" disabled={!editable || !schedule} onClick={() => { setCalendarMode("manage"); setCalendarOpen(true); }}>处理验收安排</Button>
     : !completed ? <>
-    {reportInspection}
+    {!inDrawer && reportInspection}
     {nextMilestone && <Button type="button" disabled={!editable || planningBusy} onClick={() => {
       setSelectedMilestone(nextMilestone);
       openActual(nextMilestone);
@@ -1008,6 +1047,9 @@ export function TwinDeliveryStage({
     </div>}
     {inDrawer && actualModal ? actualForm : showPlanning ? renderPlanning() : renderTimeline()}
     {inDrawer && !completed && !actualModal && <div className={styles.guidedActionRow}>{fixedActions}</div>}
+    {inDrawer && !showPlanning && !actualModal && !completed && editable && assignment && activeRelease === undefined && <DeliveryAssistant
+      dealId={deal.id} onUpdate={() => { state.retry(); retrySchedule(); }}
+      onChoose={awaitingRecovery && schedule ? () => { setCalendarMode("manage"); setCalendarOpen(true); } : undefined} />}
     {!inDrawer && !showPlanning && reportInspection && <div className={styles.guidedActionRow}>{reportInspection}</div>}
     {!inDrawer && preparation && <Modal wide title={preparation === "inspection" ? "验收清单" : "发运单据"} close={() => setPreparation(null)}>
       {preparationForm}

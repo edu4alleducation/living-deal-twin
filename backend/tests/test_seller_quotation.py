@@ -1,15 +1,19 @@
-from datetime import timedelta
+from contextlib import closing
+from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
-from uuid import UUID
+from os import getenv
+from uuid import UUID, uuid4
 
 import pytest
 from PIL import Image
+from pydantic import SecretStr
 from pypdf import PdfReader
 from sqlalchemy import select
 
 from app.auth import Identity
+from app.config import get_settings
 from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Company, Deal, DealParty, Evidence, Opportunity, Product, Workspace
 from app.db.workflows import EvidenceDocument
@@ -100,7 +104,7 @@ def test_pce_demo_freight_defaults_after_reset_without_replacing_saved_choice(we
 
 @pytest.mark.parametrize("with_freight", [False, True])
 def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeypatch, with_freight):
-    client, _, _, _, sessions = webhooks
+    client, config, _, _, sessions = webhooks
     from app.api.sales_quotes import router
 
     client.app.include_router(router)
@@ -130,8 +134,9 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
                 "Ship-to address: Proposed Logistics Yard, Meschede, Germany",
                 f"Consignee: {BUYER}",
                 "Include one Moxa AWK-1137C-EU bridge per pump.",
-                "Buyer delivery deadline: 2026-12-09 17:00+08:00",
-                "Buyer witness window: 2026-12-07 15:00+08:00 to 16:30",
+                "Buyer delivery deadline: 2026-12-30 17:00+08:00",
+                "Buyer witness window: 2026-12-28 15:00+08:00 to 16:30",
+                "Backup buyer inspection window: 2026-12-29 15:00+08:00 to 16:30",
             ]
         )
         source = db.get(Evidence, SYNTHETIC_EVIDENCE_ID)
@@ -253,9 +258,11 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     assert decision["phase"] == "ongoing"
     assert decision["plan_defaults"] == {
         "test_minutes": 60,
-        "due_at": "2026-12-09T17:00:00+08:00",
-        "buyer_available_from": "2026-12-07T15:00:00+08:00",
-        "buyer_available_until": "2026-12-07T16:30:00+08:00",
+        "due_at": "2026-12-30T17:00:00+08:00",
+        "buyer_available_from": "2026-12-28T15:00:00+08:00",
+        "buyer_available_until": "2026-12-28T16:30:00+08:00",
+        "buyer_backup_from": "2026-12-29T15:00:00+08:00",
+        "buyer_backup_until": "2026-12-29T16:30:00+08:00",
     }
     assert decision["record"]["order"]["quotation_document_id"] in issue["documents"].values()
     assert call("GET", f"{DEAL_PATH}/documents/{saved_id}/file").content == saved_file
@@ -345,6 +352,96 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
             ]
             == "8000"
         )
+
+
+    if not with_freight:
+        return
+
+    def at(day, hour, minute=0):
+        return f"2026-12-{day}T{hour:02}:{minute:02}:00+08:00"
+
+    now = datetime.fromisoformat(at(27, 12))
+    monkeypatch.setattr(delivery, "utc_now", lambda: now)
+    from app.api import delivery as delivery_api
+    from app.services import delivery_execution
+
+    monkeypatch.setattr(delivery_api, "utc_now", lambda: now)
+    monkeypatch.setattr(delivery_execution, "utc_now", lambda: now)
+    call("PUT", f"{DEAL_PATH}/delivery", json={
+        "base_revision": generated["revision"],
+        "inputs": {
+            **decision["plan_defaults"], "ready_at": at(28, 15), "release_minutes": 30,
+            "freight": [{
+                "label": label, "cutoff": at(day, 17), "departure": at(day, 18),
+                "arrival": at(day + 1, 18),
+            } for day, label in [(28, "Primary"), (29, "Backup")]],
+        },
+    }).json()
+
+    def order():
+        return next(item for item in call("GET", "/api/v1/delivery/schedule").json()["orders"]
+                    if item["deal_id"] == str(SYNTHETIC_DEAL_ID))
+
+    assert order()["assignment"]["freight"]["arrival"] == at(29, 18)
+    thread = call("POST", "/api/v1/chat/conversations", json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()["id"]
+    question = "原定那场工厂见证，采购方刚通知代表当天过不来。有哪些办法来得及？"
+    config.zhihu_access_secret = (
+        get_settings().zhihu_access_secret if getenv("FEISHU_LIVE_DRAWER") == "1" else SecretStr("test-secret")
+    )
+    assert config.zhihu_access_secret
+    config.delivery_intents[question] = ("delay", "采购方刚通知代表当天过不来", "matches")
+    chat_url = f"/api/v1/chat/conversations/{thread}"
+    call("POST", f"{chat_url}/messages", 202, data={
+        "request_id": str(uuid4()), "action": "delivery_help", "text": question,
+    })
+    from app.api.providers import get_provider_client
+    from app.services.conversation_worker import process_one
+
+    with sessions() as db, closing(client.app.dependency_overrides[get_provider_client]()) as providers:
+        provider = next(providers)
+        assert process_one(db, config, provider)
+        assert process_one(db, config, provider)
+    reply = call("GET", chat_url).json()["items"]
+    assert any(item["role"] == "assistant" and item["details"].get("delivery_help_position")
+               and "视频" in item["content"] for item in reply), [(m["content"], m["pending"], m["details"].keys()) for m in reply[-5:]]
+    assert any(section["label"] == "知球比较" and "视频" in section["text"]
+               for item in reply for section in item["details"].get("sections", []))
+    scheduled = order()
+    disruption = scheduled["record"]["disruption"]
+    assert disruption["research_status"] == "ready" and disruption["leads"]
+    if getenv("FEISHU_LIVE_DRAWER") == "1":
+        assert all("example.test" not in lead["url"] for lead in disruption["leads"])
+    original = scheduled["assignment"]
+    assert original["mode"] == "remote_pending" and original["lateness_seconds"] == 0
+    backup = next(item for item in scheduled["recovery_windows"] if item["assignment"])
+    assert datetime.fromisoformat(backup["slot"]["start"]) == datetime.fromisoformat(at(29, 15))
+    assert backup["assignment"]["freight"]["arrival"] == at(30, 18)
+    assert backup["assignment"]["lateness_seconds"] == 3600
+    assert scheduled["recommended_recovery"] == "video"
+
+    for confirmation in ("buyer", "qa_time", "qa_video"):
+        current = order()
+        call("POST", f"{DEAL_PATH}/delivery/recovery", json={
+            "base_revision": current["revision"], "current_start": current["assignment"]["slot"]["start"],
+            "decision": confirmation,
+        })
+    assert order()["assignment"]["mode"] == "remote"
+
+    now = datetime.fromisoformat(at(29, 19))
+    state = call("GET", f"{DEAL_PATH}/delivery").json()
+    for stage, outcome, timestamp in [
+        ("inspection", "passed", at(28, 16)),
+        ("dispatch", "dispatched", at(28, 18)),
+        ("arrival", "received", at(29, 18)),
+    ]:
+        state = call("POST", f"{DEAL_PATH}/delivery/actual", json={
+            "base_revision": state["revision"], "stage": stage, "outcome": outcome,
+            "actual_at": timestamp, "receipt_confirmed": stage == "arrival",
+        }).json()
+    closed = call("POST", f"{DEAL_PATH}/delivery/complete", json={
+        "base_revision": state["revision"], "reason": "Rehearsal milestones confirmed",
+    }).json()
+    assert closed["phase"] == "completed"
 
 
 def test_logo_and_market_prices_are_workspace_edits_restored_by_reset(webhooks):

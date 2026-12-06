@@ -89,6 +89,11 @@ def process_one(db, settings, provider, *, position=None):
                     result = preparation
                 elif job.details.get("action") == "report_delay" and deal:
                     result = _report_delay(db, actor, workspace, deal, job, provider)
+                elif (
+                    job.details.get("action") == "delivery_help" and deal
+                    and (delivery_result := _report_delay(db, actor, workspace, deal, job, provider, drawer_help=True))
+                ):
+                    result = delivery_result
                 elif job.details.get("action") == "recovery_research" and deal:
                     from app.integrations.feishu_delivery import refresh_recovery_research
 
@@ -149,7 +154,7 @@ def process_one(db, settings, provider, *, position=None):
                         confirmed_enquiry=job.details.get("action") == "confirm_enquiry",
                         history=[{"role": turn.role, "content": turn.content[:1000]} for turn in reversed(history_rows)],
                         references=references,
-                        allow_workspace_action=job.channel == "web",
+                        allow_workspace_action=job.channel == "web" and job.details.get("action") != "delivery_help",
                         task=job.details.get("task") if job.channel == "web" else None,
                         pending_workspace_action=(
                             history_rows[0].details.get("action_question")
@@ -188,6 +193,9 @@ def process_one(db, settings, provider, *, position=None):
         details = {
             **result.details,
             **({"attachment_position": job.position} if job.payload else {}),
+            **({"delivery_help_position": job.position} if job.details.get("action") == "delivery_help" else {}),
+            **({"delivery_help_position": job.details["delivery_help_position"]}
+               if "delivery_help_position" in job.details else {}),
         }
         answer = ConversationMessage(
                 conversation_id=job.conversation_id,
@@ -344,8 +352,8 @@ def _schedule_reply(response, db=None, actor=None, workspace=None, deal=None):
     )
 
 
-def _report_delay(db, actor, workspace, deal, job, provider):
-    from app.integrations.feishu_delivery import active_research_disruption, delivery_reply
+def _report_delay(db, actor, workspace, deal, job, provider, *, drawer_help=False):
+    from app.integrations.feishu_delivery import active_research_disruption, compare_recovery_options, delivery_reply
 
     report_id = f"web-{job.position}"
     outcome = delivery_reply(
@@ -356,10 +364,11 @@ def _report_delay(db, actor, workspace, deal, job, provider):
         job.content,
         report_id,
         None,
-        delay_only=True,
+        delay_only=not drawer_help,
+        drawer_help=drawer_help,
     )
     if outcome is None:
-        return deal_assistant.AssistantReply("请说明哪位验收员无法按原定时间到场。排程尚未变更。")
+        return None if drawer_help else deal_assistant.AssistantReply("请说明哪位验收员无法按原定时间到场。排程尚未变更。")
     pending = active_research_disruption(deal, report_id)
     if pending and pending.research_status == "pending":
         db.add(
@@ -369,8 +378,26 @@ def _report_delay(db, actor, workspace, deal, job, provider):
                 role="assistant",
                 author_id=actor.user_id,
                 content="知乎调研中",
-                details={"action": "recovery_research", "report_id": report_id},
+                details={
+                    "action": "recovery_research", "report_id": report_id,
+                    **({"delivery_help_position": job.position} if drawer_help else {}),
+                },
                 pending_at=utc_now(),
             )
         )
+    if drawer_help:
+        title, sections, leads = outcome
+        explanations = {
+            "原时段视频验收（北京时间）": (
+                "优点：保留原验收及发运安排。限制：需买方同意及我方质检确认档期与视频条件。"
+            ),
+            "现场备选（北京时间）": (
+                "优点：买方可以现场见证。限制：需双方确认新时段，并核对新的承运班次及到货时间。"
+            ),
+        }
+        comparison = compare_recovery_options(provider, job.content, dict(sections))
+        outcome = (title, tuple(
+            (label, f"{value}\n{explanations[label]}" if value and label in explanations else value)
+            for label, value in sections
+        ) + (("知球比较", comparison),), leads)
     return _schedule_reply(outcome, db, actor, workspace, deal)

@@ -686,7 +686,7 @@ class Replay:
             ask(f"请按 {plan} 核对一下，验收当天要记哪些数据？",
                 ("265",), document=plan)
             ask("订单确认书和验收计划都归好了。这单现在是什么状态？现场验收排在什么时候？",
-                ("订单已确认", "12-02 13:00"))
+                ("订单已确认", "12-30 13:00"))
         elif reference == "VW-26040":
             name = "VW-26040-buyer-pause.pdf"
             self.store(folder, name, deal)

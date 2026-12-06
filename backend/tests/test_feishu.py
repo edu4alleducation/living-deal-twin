@@ -233,7 +233,8 @@ def webhooks(tmp_path, monkeypatch):
                     if settings.research_rate_limits:
                         settings.research_rate_limits -= 1
                         return httpx.Response(429, headers={"Retry-After": "45"})
-                    if os.getenv("FEISHU_LIVE_RECOVERY") == "1" and settings.research_searches == 2:
+                    if (os.getenv("FEISHU_LIVE_RECOVERY") == "1" and settings.research_searches == 2
+                            or os.getenv("FEISHU_LIVE_DRAWER") == "1"):
                         with httpx.Client(timeout=10, trust_env=False) as live:
                             return live.send(request)
                     return httpx.Response(200, json={"Code": 0, "Data": {"Items": [
@@ -267,7 +268,10 @@ def webhooks(tmp_path, monkeypatch):
             if source_prompt.get("purpose") == "delivery_intent" and settings.delivery_rate_limits:
                 settings.delivery_rate_limits -= 1
                 return httpx.Response(429, headers={"Retry-After": "45"})
-            if os.getenv("FEISHU_LIVE_ZHIDA") == "1":
+            if (os.getenv("FEISHU_LIVE_ZHIDA") == "1"
+                    or (os.getenv("FEISHU_LIVE_DRAWER") == "1" and source_prompt.get("purpose") in {
+                        "delivery_intent", "delivery_recovery_comparison",
+                    })):
                 if "Simulated transport outage" in source_prompt.get("excerpt", ""):
                     return httpx.Response(502)
                 with httpx.Client(timeout=50, trust_env=False) as live:
@@ -310,6 +314,8 @@ def webhooks(tmp_path, monkeypatch):
                 }
                 if len(reference) > 1:
                     answer.update({key: value for key, value in reference[1].items() if key != "tentative"})
+            if source_prompt.get("purpose") == "delivery_recovery_comparison":
+                answer = {"recommendation": "video", "reasoning": "视频可以保留原安排，现场改期则涉及到货延后。"}
             if source_prompt.get("purpose") == "delivery_restoration_review":
                 _, _, *reference = settings.delivery_intents[source_prompt["message"]]
                 answer = {
