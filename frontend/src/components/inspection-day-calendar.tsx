@@ -13,6 +13,9 @@ const clock = new Intl.DateTimeFormat("zh-CN", {
 });
 const time = (value: string) => clock.format(new Date(value));
 const beijingDay = (value: string) => new Date(Date.parse(value) + 8 * 3_600_000).toISOString().slice(0, 10);
+const shortDay = (day: string) => day.slice(5).replace("-", "/");
+const windowLabel = ({ start, end }: Schemas["TestSlot"], day?: string) =>
+  `${day === beijingDay(start) ? "" : `${shortDay(beijingDay(start))} `}${time(start)}–${time(end)}`;
 const halfHour = 30 * 60_000;
 const sameTime = (left?: string | null, right?: string | null) => Boolean(left && right && Date.parse(left) === Date.parse(right));
 
@@ -54,7 +57,10 @@ export function InspectionDayCalendar({ schedule, assignment, duration, busy, pi
   });
   const conflict = schedule.initial_inspection_conflict;
   if (!active && !conflict) return null;
-  const showConflict = conflict && (!active || active.day === beijingDay(conflict.requested.start));
+  const sameConflictWindow = conflict && sameTime(conflict.requested.start, conflict.occupied.start)
+    && sameTime(conflict.requested.end, conflict.occupied.end);
+  const otherBookings = active?.bookings?.filter(({ slot, title }) => !conflict || title !== conflict.occupied_by ||
+    !sameTime(slot.start, conflict.occupied.start) || !sameTime(slot.end, conflict.occupied.end)) ?? [];
   const suggested = assignment && (!active || active.day === beijingDay(assignment.slot.start))
     ? new Date(assignment.slot.start).toISOString() : "";
   const slotLabel = (start: string) => {
@@ -75,13 +81,18 @@ export function InspectionDayCalendar({ schedule, assignment, duration, busy, pi
       {schedule.inspection_days?.map(day => <button key={day.day} type="button"
         aria-pressed={day.day === active.day} disabled={busy}
         onClick={() => { if (day.day !== active.day) onDay(day.day); }}>
-        <strong>{day.day.slice(5).replace("-", "/")}</strong>
+        <strong>{shortDay(day.day)}</strong>
         <span data-available={!day.unavailable_reason}>
           {day.unavailable_reason ? labels[day.unavailable_reason] ?? "暂无可用时段" : "有可选时段"}
         </span>
       </button>)}
     </div>}
     <div className={styles.inspectionTimes} role="group" aria-label="验收时段">
+      {conflict && <div className={styles.inspectionSingle} role="group" aria-label="原拟验收冲突">
+        <span>原拟验收时段</span>
+        <strong>{windowLabel(conflict.requested, active?.day)}</strong>
+        <span>验收台已订给 {conflict.occupied_by}{!sameConflictWindow && `（${windowLabel(conflict.occupied, active?.day)}）`}</span>
+      </div>}
       {starts.length <= 1 && (starts[0] || suggested) &&
         <div className={styles.inspectionSingle}>
           <span>{!starts.length || sameTime(starts[0], suggested) ? label : "可选验收时段"}</span>
@@ -109,12 +120,10 @@ export function InspectionDayCalendar({ schedule, assignment, duration, busy, pi
         </ul>
       </section>}
     </div>
-    {(showConflict || Boolean(active?.bookings?.length)) && <ul className={styles.inspectionBookings} aria-label="验收台占用">
-      {showConflict && <li>验收台已订 {time(conflict.occupied.start)}–{time(conflict.occupied.end)} · {conflict.occupied_by}</li>}
-      {active?.bookings?.filter(({ slot, title }) => !showConflict || title !== conflict.occupied_by ||
-        !sameTime(slot.start, conflict.occupied.start) || !sameTime(slot.end, conflict.occupied.end))
-        .map(({ slot, title }, index) => <li key={`${slot.start}-${index}`}>
-          验收台已订 {time(slot.start)}–{time(slot.end)} · {title}
+    {(otherBookings.length > 0 || (conflict && !!schedule.working_hours?.gap_minutes)) &&
+      <ul className={styles.inspectionBookings} aria-label="验收台占用与间隔">
+      {otherBookings.map(({ slot, title }, index) => <li key={`${slot.start}-${index}`}>
+          验收台已订 {windowLabel(slot, active?.day)} · {title}
         </li>)}
       {!!schedule.working_hours?.gap_minutes && <li>两场验收至少间隔 {schedule.working_hours.gap_minutes} 分钟</li>}
     </ul>}

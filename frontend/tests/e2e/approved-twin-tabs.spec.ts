@@ -269,7 +269,9 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
       slots: [original],
       orders: [{ ...order, assignment: selected }],
       working_hours: { gap_minutes: 30 },
-      initial_inspection_conflict: { requested: original, occupied: original, occupied_by: "Le Havre" },
+      initial_inspection_conflict: {
+        requested: original, occupied: onlyOne ? original : { ...original, end: at(3, "10:30") }, occupied_by: "Le Havre",
+      },
       inspection_day: day,
       inspection_days: [
         { day: "2026-12-02", unavailable_reason: "not_ready", ranges: day === "2026-12-02"
@@ -303,7 +305,8 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
   const proposal = page.getByRole("region", { name: "安排预览" });
   await expect(proposal).toContainText("间隔 30 分钟");
   const calendar = proposal.getByRole("region", { name: "验收日历" });
-  await expect(calendar.getByRole("list", { name: "验收台占用" })).toContainText("09:00–11:00 · Le Havre");
+  const conflict = calendar.getByRole("group", { name: "原拟验收冲突" });
+  await expect(conflict).toContainText(/原拟验收时段.*09:00–11:00.*验收台已订给 Le Havre/);
   await expect(calendar).toContainText("验收台间隔不足");
   await expect(calendar).toContainText("无法赶上截货");
   await expect(calendar.getByRole("button", { name: /12\/04.*超出买方可验收时段/ })).toBeVisible();
@@ -317,8 +320,10 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
   expect(previews).toBe(1);
   await calendar.getByRole("button", { name: /12\/02.*备货未就绪/ }).click();
   await expect(calendar.getByRole("group", { name: "验收时段" })).toContainText("00:00–23:30");
+  await expect(conflict).toContainText("12/03 09:00–11:00");
   onlyOne = false;
   await calendar.getByRole("button", { name: /12\/03.*有可选时段/ }).click();
+  await expect(conflict).toContainText(/09:00–11:00.*Le Havre（09:00–10:30）/);
   const times = calendar.getByRole("combobox", { name: "建议验收时段" });
   await expect(times.locator("option")).toHaveText(["11:30–13:30", "12:00–14:00"]);
   await times.selectOption({ label: "12:00–14:00" });
