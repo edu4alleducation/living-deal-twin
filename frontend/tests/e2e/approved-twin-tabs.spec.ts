@@ -838,6 +838,11 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await navigation.getByRole("button", { name: "回到当前步骤" }).click();
   await expect(workflow.getByText("chat-signed.pdf")).toBeVisible();
   await workflow.getByRole("button", { name: "确认接受，进入交付" }).click();
+  const readyToConfirm = workflow.getByRole("button", { name: "确认交付安排" });
+  await expect(readyToConfirm).toBeEnabled();
+  await expect(workflow.getByRole("heading", { name: "交付条件" })).toBeHidden();
+  expect(delivery.record.inputs).toBeFalsy();
+  await workflow.getByRole("button", { name: "调整条件" }).click();
   await expect(workflow.getByRole("heading", { name: "交付条件" })).toBeVisible();
   await expect(workflow.getByLabel("验收时长")).toHaveValue(withFreight ? "90" : "60");
   await expect(workflow.getByLabel("买方到货期限")).toHaveValue("2026-12-06T17:00");
@@ -853,7 +858,7 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   page.on("request", request => {
     if (request.method() === "POST" && new URL(request.url()).pathname.includes("/api/v1/chat/")) chatPosts++;
   });
-  const deliveryCard = workflow.getByRole("article", { name: "我们先安排交付" });
+  const deliveryCard = workflow.getByRole("article", { name: "交付安排", exact: true });
   const deliveryTabs = deliveryCard.getByRole("tablist", { name: "交付视图" });
   await deliveryTabs.getByRole("tab", { name: "验收清单" }).click();
   const checklist = deliveryCard.getByRole("tabpanel", { name: "验收清单" });
@@ -877,12 +882,19 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await expect(page.getByRole("button", { name: "准备验收清单" })).toHaveCount(0);
   expect(chatPosts).toBe(0);
   await deliveryTabs.getByRole("tab", { name: "交付安排" }).click();
-  await workflow.getByRole("button", { name: "预览安排" }).click();
-  await workflow.getByRole("button", { name: "确认安排" }).click();
+  await workflow.getByRole("button", { name: "更新交付预览" }).click();
+  await expect(readyToConfirm).toBeEnabled();
+  expect(delivery.record.inputs).toBeFalsy();
+  await readyToConfirm.click();
   await expect.poll(() => delivery.record.inputs?.release_minutes).toBe(0);
-  for (const milestone of ["验收", "发运", "到货"]) {
-    await workflow.getByRole("button", { name: `记录${milestone}结果` }).click();
+  const milestoneActions = [["验收", "记录验收结果"], ["发运", "记录发运"], ["到货", "确认到货"]];
+  for (const [milestone, action] of milestoneActions) {
+    for (const [, other] of milestoneActions.filter(([, name]) => name !== action)) {
+      await expect(workflow.getByRole("button", { name: other, exact: true })).toHaveCount(0);
+    }
+    await workflow.getByRole("button", { name: action, exact: true }).click();
     const reply = page.getByRole("article", { name: `记录${milestone}结果`, exact: true });
+    await expect(workflow.getByRole("article")).toHaveCount(1);
     if (milestone === "到货") await reply.getByRole("checkbox").check();
     await reply.getByRole("button", { name: `保存${milestone}结果` }).click();
   }

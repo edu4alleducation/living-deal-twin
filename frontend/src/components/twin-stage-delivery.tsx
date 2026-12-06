@@ -368,6 +368,9 @@ export function TwinDeliveryStage({
   const [selectedRelease, setSelectedRelease] = useState<number | undefined>(initialRelease);
   const [drafts, setDrafts] = useState<Record<string, PlanValues>>({});
   const [previewPlan, setPreviewPlan] = useState<PlanPreview | null>(null);
+  const [adjustingConditions, setAdjustingConditions] = useState(false);
+  const [automaticPreview, setAutomaticPreview] = useState<{ request: string; plan?: PlanPreview; error?: string }>();
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [planningError, setPlanningError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [planningBusy, setPlanningBusy] = useState(false);
@@ -424,7 +427,16 @@ export function TwinDeliveryStage({
   const completed = Boolean(data?.phase === "completed" || deal.delivery_completed);
   const hasExecution = Boolean(currentPlan && (["inspection", "dispatch", "arrival"] as Milestone[]).some(stage => latestActual(currentPlan, stage) || currentPlan.actual_proposals?.[stage]?.length));
   const showPlanning = !completed && !hasExecution && (!hasSavedInputs || !currentOrder?.assignment);
-  const previewOrder = previewPlan?.order ?? null;
+  const prepared = guided && showPlanning && editable && data && (!hasSavedInputs || schedule || scheduleError)
+    && values.buyerAvailableFrom && values.buyerAvailableUntil
+    ? planBodyFromValues(values, data.revision, activeRelease, savedInputs, currentOrder?.assignment?.freight)
+    : null;
+  const previewRequest = prepared?.body && !adjustingConditions
+    ? JSON.stringify({ ...prepared.body, preview_at: undefined }) : "";
+  const currentPreview = previewRequest && automaticPreview?.request === previewRequest ? automaticPreview : undefined;
+  const automaticPreviewBusy = Boolean(previewRequest && !currentPreview);
+  const visiblePreview = guided ? currentPreview?.plan : previewPlan;
+  const previewOrder = visiblePreview?.order ?? null;
   const previewAssignment = previewOrder?.assignment ?? null;
   const assignment = currentOrder?.assignment ?? (completed ? currentPlan?.last_assignment : null) ?? null;
   const actualRecord = currentPlan;
@@ -441,7 +453,22 @@ export function TwinDeliveryStage({
     const plans = data.record.releases?.length ? data.record.releases : [data.record];
     return plans.length > 0 && plans.every(plan => (['inspection', 'dispatch', 'arrival'] as Milestone[]).every(stage => isSuccessful(stage, plan.actual?.[stage])));
   }, [data]);
+
+  useEffect(() => {
+    if (!previewRequest) return;
+    let active = true;
+    const body: PlanBody = { ...JSON.parse(previewRequest), preview_at: new Date().toISOString() };
+    void productApi.previewDelivery(deal.id, body).then(proposed => {
+      if (active) setAutomaticPreview({ request: previewRequest,
+        plan: { body, schedule: proposed, order: orderForRelease(proposed, deal.id, body.release_number ?? undefined) } });
+    }).catch(reason => {
+      if (active) setAutomaticPreview({ request: previewRequest,
+        error: reason instanceof ApiError ? reason.message : "暂时无法生成安排预览，请重试。" });
+    });
+    return () => { active = false; };
+  }, [deal.id, previewAttempt, previewRequest]);
   function updateValue<K extends keyof PlanValues>(key: K, value: PlanValues[K]) {
+    if (guided) setAdjustingConditions(true);
     setDrafts(current => ({ ...current, [releaseKey]: { ...values, [key]: value } }));
     setPreviewPlan(null);
     setPlanningError("");
@@ -476,6 +503,17 @@ export function TwinDeliveryStage({
 
   function handlePreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (guided) {
+      const result = previewBodyFromValues(values);
+      if (!result.body) {
+        setPlanningError(result.error ?? "请补全交付条件后再试。");
+        return;
+      }
+      setPlanningError("");
+      setAutomaticPreview(undefined);
+      setAdjustingConditions(false);
+      return;
+    }
     void previewPlanFor(values, setPreviewPlan, setPlanningError);
   }
 
@@ -506,14 +544,15 @@ export function TwinDeliveryStage({
       if (updated) await applySavedPlan(updated, afterSave);
     } catch (reason) {
       setSaveError(reason instanceof ApiError ? reason.message : "暂时无法保存交付安排，请重试。");
+      if (reason instanceof ApiError && reason.code === "stale_revision") state.retry();
     } finally {
       setPlanningBusy(false);
     }
   }
 
   function confirmPlan() {
-    if (!previewPlan?.order?.assignment) return;
-    void savePlan(previewPlan.body);
+    if (!visiblePreview?.order?.assignment) return;
+    void savePlan(visiblePreview.body);
   }
 
   function confirmImpact() {
@@ -686,11 +725,12 @@ export function TwinDeliveryStage({
   function renderPlanning() {
     const activeFreight = savedInputs?.freight ?? [];
     const proposalAssignment = previewAssignment;
-    const proposalError = planningError || (previewPlan && !proposalAssignment ? "当前条件无法满足，请调整验收窗口、运输时长或买方期限。" : "");
+    const proposalError = currentPreview?.error || (visiblePreview && !proposalAssignment ? "请调整验收窗口、运输时长或买方期限。" : "");
+    const showConditions = !guided || adjustingConditions || (!prepared?.body && editable);
     const arrival = proposalAssignment?.freight.arrival;
     const margin = arrival && values.dueAt ? (parseLocal(values.dueAt) - parseLocal(arrival)) / MS_PER_MINUTE : Number.NaN;
     return <div className={styles.layout}>
-      <section className={styles.card} aria-labelledby={`${formId}-planning-heading`}>
+      {showConditions && <section className={styles.card} aria-labelledby={`${formId}-planning-heading`}>
         <form id={`${formId}-planning-form`} className={styles.plannerForm} onSubmit={handlePreview}>
           <div className={styles.cardScroll}>
             <header className={styles.cardHeader}><h3 id={`${formId}-planning-heading`}>交付条件</h3><span className={styles.localTag}>北京时间</span></header>
@@ -717,25 +757,28 @@ export function TwinDeliveryStage({
             </section>
             {scheduleError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
             {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
+            {planningError ? <p className={styles.inlineError} role="alert">{planningError}</p> : null}
           </div>
           {!guided && <footer className={styles.formActions}><Button type="submit" className={handoverStyles.handover} disabled={!editable || planningBusy}>{planningBusy ? "正在预览…" : "预览安排"}</Button></footer>}
         </form>
-      </section>
-      <section className={styles.card} aria-labelledby={`${formId}-proposal-heading`}>
+      </section>}
+      {(!guided || !showConditions) && <section className={styles.card} aria-labelledby={`${formId}-proposal-heading`}>
         <div className={styles.cardScroll}>
           <header className={styles.cardHeader}><h3 id={`${formId}-proposal-heading`}>安排预览</h3></header>
-          {!previewPlan ? <div className={styles.emptyProposal}><Icon name="calendar" size={24} /><strong>{hasSavedInputs ? "当前安排尚未生成" : "填写时间后预览安排"}</strong><p>{hasSavedInputs && currentOrder?.infeasible_slot ? "已保存条件暂时没有可用时段，请调整条件后重新预览。" : "核对验收、发运与到货时间后确认。"}</p></div> : proposalAssignment ? <>
+          {proposalAssignment ? <>
             <dl className={styles.proposalTimes}>
               <div><dt>验收</dt><dd>{displayTime(proposalAssignment.slot.start)}–{displayTime(proposalAssignment.test_end)}</dd></div>
               <div><dt>发运</dt><dd>{displayTime(proposalAssignment.freight.departure)}</dd></div>
               <div><dt>到货</dt><dd>{displayTime(proposalAssignment.freight.arrival)}</dd></div>
             </dl>
             <div className={styles.proposalFacts}><div><span>买方期限</span><strong>{displayTime(values.dueAt)}</strong></div><div><span>预计结果</span><strong>{marginLabel(margin)}</strong></div></div>
-          </> : <div className={styles.emptyProposal} data-error="true"><Icon name="warning" size={24} /><strong>当前条件无法满足</strong><p>{proposalError}</p></div>}
+          </> : proposalError ? <div className={styles.emptyProposal} data-error="true"><Icon name="warning" size={24} /><strong>{currentPreview?.error ? "未能生成交付安排" : "暂无可用的交付安排"}</strong><p>{proposalError}</p></div>
+            : <div className={styles.emptyProposal} role="status"><Icon name="calendar" size={24} /><strong>{automaticPreviewBusy ? "正在计算交付安排…" : hasSavedInputs ? "当前安排尚未生成" : "填写时间后预览安排"}</strong></div>}
+          {guided && saveError && <p className={styles.inlineError} role="alert">{saveError}</p>}
           {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
         </div>
         {!guided && <footer className={styles.formActions}><Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button></footer>}
-      </section>
+      </section>}
     </div>;
   }
 
@@ -779,7 +822,7 @@ export function TwinDeliveryStage({
         {!guided && data?.record.order && selectedMilestone !== "arrival" && <Button type="button" className={styles.secondaryButton}
           onClick={() => setPreparation(selectedMilestone)}>{selectedMilestone === "inspection" ? "验收清单" : "发运单据"}</Button>}
         {selectedMilestone === "inspection" && awaitingRecovery ? <Button type="button" className={styles.secondaryButton} disabled={!editable || !schedule} onClick={() => { setCalendarMode("manage"); setCalendarOpen(true); }}>处理验收安排</Button> : null}
-        {!isSuccessful(selectedMilestone, actual) && (!guided || selectedMilestone !== nextMilestone) ? <Button type="button" className={styles.secondaryButton} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone)}>记录{milestoneTitle(selectedMilestone)}结果</Button> : null}
+        {!guided && !isSuccessful(selectedMilestone, actual) ? <Button type="button" className={styles.secondaryButton} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone)}>记录{milestoneTitle(selectedMilestone)}结果</Button> : null}
       </div>
     </section>;
   }
@@ -800,10 +843,14 @@ export function TwinDeliveryStage({
   function renderReleaseSwitch() {
     if (releaseRows.length <= 1) return null;
     return <div className={styles.timelineTools} role="group" aria-label="交付批次">
-      {releaseRows.map(row => <button key={row.number} type="button" className={styles.headerTool} aria-pressed={activeRelease === row.number} onClick={() => {
+      {releaseRows.map(row => <button key={row.number} type="button" className={styles.headerTool} aria-pressed={activeRelease === row.number} disabled={planningBusy} onClick={() => {
+        if (row.number === activeRelease) return;
         setSelectedRelease(row.number);
         onSelectRelease?.(row.number);
         setPreviewPlan(null);
+        setAdjustingConditions(false);
+        planSave.cancel();
+        closeActual();
         setSelectedMilestone("inspection");
       }}>
         第 {row.number} 批{Object.entries(row.items).map(([model, count]) => ` · ${model} × ${count}`)}
@@ -841,7 +888,10 @@ export function TwinDeliveryStage({
             </span>;
           })}
         </div>
-        {selectedDetail()}
+        {guided ? <details className={styles.contextDisclosure}>
+          <summary>查看计划与记录</summary>
+          {selectedDetail()}
+        </details> : selectedDetail()}
         {(!guided || completed) && <footer className={styles.completionFooter}>
           <div>{completed ? <><strong>交付已完成</strong><small>实际到货 {displayTime(actualArrival?.actual_at ?? actualArrival?.actual_date)}</small></> : null}{archiveError ? <small role="alert">{archiveError}</small> : null}</div>
           <div className={styles.completionActions}>
@@ -866,14 +916,28 @@ export function TwinDeliveryStage({
                 setSaveError(reason instanceof ApiError ? reason.message : "交付未能完成，请重试。");
               }).finally(() => setPlanningBusy(false));
             }}>{completed ? "交付已完成" : "完成交付"}</Button>;
-  const fixedActions = showPlanning ? <>
-    <Button type="submit" form={`${formId}-planning-form`} tone="quiet" disabled={!editable || planningBusy}>预览安排</Button>
-    <Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button>
+  const nextAction = nextMilestone === "dispatch" ? "记录发运" : nextMilestone === "arrival" ? "确认到货" : "记录验收结果";
+  const fixedActions = showPlanning ? adjustingConditions || (!prepared?.body && editable)
+    ? <Button key="update-preview" type="submit" form={`${formId}-planning-form`} className={handoverStyles.handover} disabled={planningBusy}>更新交付预览</Button>
+    : <>
+      {editable && <Button key="adjust-conditions" type="button" tone="quiet" disabled={planningBusy} onClick={event => {
+        event.preventDefault();
+        setAdjustingConditions(true);
+        setSaveError("");
+        planSave.cancel();
+      }}>调整条件</Button>}
+      {currentPreview?.error && <Button type="button" tone="quiet" disabled={!editable || planningBusy} onClick={() => {
+        setAutomaticPreview(undefined);
+        setPreviewAttempt(count => count + 1);
+        state.retry();
+      }}>重试预览</Button>}
+      {previewAssignment && !planSave.pending && <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy}
+        onClick={confirmPlan}>确认交付安排</Button>}
   </> : !completed ? <>
     {nextMilestone && <Button type="button" disabled={!editable || planningBusy} onClick={() => {
       setSelectedMilestone(nextMilestone);
       openActual(nextMilestone);
-    }}>记录{milestoneTitle(nextMilestone)}结果</Button>}
+    }}>{nextAction}</Button>}
     {allReleasesSuccessful && completionButton}
   </> : null;
 
@@ -936,8 +1000,8 @@ export function TwinDeliveryStage({
       <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("inspection")}>验收清单</Button>
       <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("dispatch")}>发运单据</Button>
     </div>}
-    {showPlanning ? renderPlanning() : renderTimeline()}
-    {guided && !completed && <div className={styles.guidedActionRow}>{fixedActions}</div>}
+    {guided && actualModal ? actualForm : showPlanning ? renderPlanning() : renderTimeline()}
+    {guided && !completed && !actualModal && <div className={styles.guidedActionRow}>{fixedActions}</div>}
     {!guided && preparation && <Modal wide title={preparation === "inspection" ? "验收清单" : "发运单据"} close={() => setPreparation(null)}>
       {preparationForm}
     </Modal>}
@@ -993,11 +1057,13 @@ export function TwinDeliveryStage({
     dispatch: "发运单据",
   };
   const failed = nextMilestone && actualByMilestone[nextMilestone];
-  const title = completed ? "交付已完成" : showPlanning ? previewAssignment ? "请核对预览的交付安排" : "我们先安排交付"
-    : nextMilestone ? failed ? `请处理${milestoneTitle(nextMilestone)}问题` : `请记录${milestoneTitle(nextMilestone)}结果`
+  const title = completed ? "交付已完成" : showPlanning ? "交付安排"
+    : actualModal ? `记录${milestoneTitle(actualModal)}结果`
+    : nextMilestone ? failed ? `请处理${milestoneTitle(nextMilestone)}问题` : `下一步 · ${nextAction}`
     : allReleasesSuccessful ? "到货已核对，可以完成交付" : "本批进度已记录";
   const guidance = completed ? "验收、发运和收货已记录，可随时查看交付记录。"
-    : showPlanning ? previewAssignment ? "请核对验收、发运及预计到货时间，确认后我会提示记录实际结果。" : "请核对验收时段、运输和买方到货期限。验收清单、商业发票和装箱单可按需准备。"
+    : showPlanning ? previewAssignment ? "请核对验收、发运及预计到货时间。" : undefined
+    : actualModal ? "请核对实际时间与结果，再保存本次记录。"
     : failed ? "请先处理已记录的问题，再记录新的结果。"
     : nextMilestone ? "实际结果发生后再记录。本批的计划与记录可在下方查看。"
     : allReleasesSuccessful ? "已记录全部交付里程碑，请核对后完成交付。" : "请切换到尚未完成的批次，继续记录。";
@@ -1032,6 +1098,5 @@ export function TwinDeliveryStage({
         </div>
       </> : screen}
     </GuidedDealReply>
-    {actualModal && <GuidedDealReply title={`记录${milestoneTitle(actualModal)}结果`} guidance="请核对实际时间与结果，再保存本次记录。">{actualForm}</GuidedDealReply>}
   </>;
 }
