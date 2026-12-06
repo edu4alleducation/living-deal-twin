@@ -76,6 +76,10 @@ const EMPTY_VALUES: PlanValues = {
 };
 
 const MS_PER_MINUTE = 60 * 1000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
+const DEFAULT_PREPARATION_MINUTES = 30;
+const DEFAULT_TRANSIT_HOURS = 24;
+const MAX_TRANSIT_HOURS = 7 * 24;
 
 const dateParts = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai",
@@ -165,6 +169,43 @@ function planValuesFromInputs(inputs?: Schemas["DeliveryInputs"] | null, selecte
     transitHours: freight ? String((Date.parse(freight.arrival) - Date.parse(freight.departure)) / 3600000) : inputs.transit_minutes == null ? "" : String(inputs.transit_minutes / 60),
     cargoCutoff: localInput(freight?.cutoff ?? inputs.cargo_cutoff),
     departureAt: localInput(freight?.departure ?? inputs.departure_at),
+  };
+}
+
+function planValuesFromDefaults(data: Schemas["DeliveryCase"]): PlanValues {
+  const defaults = data.plan_defaults;
+  const acceptedDocument = data.record.order?.quotation_document_id;
+  const offers = data.record.sales_offers ?? [];
+  const acceptedOffer = acceptedDocument
+    ? offers.find(offer => Object.values(offer.documents).includes(acceptedDocument))
+    : offers.at(-1);
+  const freight = acceptedOffer?.terms.freight;
+  const transitDays = freight?.selected == null ? undefined : freight.options?.[freight.selected]?.transit_days;
+  const transitHours = transitDays == null ? DEFAULT_TRANSIT_HOURS : transitDays * 24;
+  const testMinutes = defaults?.test_minutes ?? Number(EMPTY_VALUES.testMinutes);
+  const dueAt = localInput(defaults?.due_at);
+  const buyerAvailableFrom = localInput(defaults?.buyer_available_from);
+  const buyerAvailableUntil = localInput(defaults?.buyer_available_until);
+  const buyerStart = parseLocal(buyerAvailableFrom);
+  const buyerEnd = parseLocal(buyerAvailableUntil);
+  const now = Math.ceil(Date.now() / MS_PER_MINUTE) * MS_PER_MINUTE;
+  const readyAt = Number.isFinite(buyerStart) ? Math.max(now, buyerStart) : now;
+  const cutoff = Math.ceil((buyerEnd + DEFAULT_PREPARATION_MINUTES * MS_PER_MINUTE) / MS_PER_HOUR) * MS_PER_HOUR;
+  const departure = cutoff + MS_PER_HOUR;
+  const suggestDispatch = readyAt + testMinutes * MS_PER_MINUTE <= buyerEnd
+    && transitHours <= MAX_TRANSIT_HOURS
+    && departure + transitHours * MS_PER_HOUR <= parseLocal(dueAt);
+
+  return {
+    readyAt: localInput(new Date(readyAt).toISOString()),
+    dueAt,
+    testMinutes: String(testMinutes),
+    releaseMinutes: String(DEFAULT_PREPARATION_MINUTES),
+    buyerAvailableFrom,
+    buyerAvailableUntil,
+    transitHours: transitHours <= MAX_TRANSIT_HOURS ? String(transitHours) : "",
+    cargoCutoff: suggestDispatch ? localInput(new Date(cutoff).toISOString()) : "",
+    departureAt: suggestDispatch ? localInput(new Date(departure).toISOString()) : "",
   };
 }
 
@@ -373,14 +414,8 @@ export function TwinDeliveryStage({
   const currentPlan = planForRelease(data?.record, activeRelease);
   const savedInputs = currentOrder?.record.inputs ?? currentPlan?.inputs ?? null;
   const releaseKey = activeRelease === undefined ? "single" : String(activeRelease);
-  const planDefaults = data?.plan_defaults;
-  const values = drafts[releaseKey] ?? (savedInputs ? planValuesFromInputs(savedInputs, currentOrder?.assignment?.freight) : {
-    ...EMPTY_VALUES,
-    testMinutes: String(planDefaults?.test_minutes ?? EMPTY_VALUES.testMinutes),
-    dueAt: localInput(planDefaults?.due_at),
-    buyerAvailableFrom: localInput(planDefaults?.buyer_available_from),
-    buyerAvailableUntil: localInput(planDefaults?.buyer_available_until),
-  });
+  const newPlanValues = useMemo(() => data?.plan_defaults ? planValuesFromDefaults(data) : EMPTY_VALUES, [data]);
+  const values = drafts[releaseKey] ?? (savedInputs ? planValuesFromInputs(savedInputs, currentOrder?.assignment?.freight) : newPlanValues);
   const hasSavedInputs = Boolean(savedInputs);
   const completed = Boolean(data?.phase === "completed" || deal.delivery_completed);
   const hasExecution = Boolean(currentPlan && (["inspection", "dispatch", "arrival"] as Milestone[]).some(stage => latestActual(currentPlan, stage) || currentPlan.actual_proposals?.[stage]?.length));

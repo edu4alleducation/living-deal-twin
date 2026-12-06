@@ -673,6 +673,11 @@
   gap: 7px;
 }
 
+.sharedFooter .actionRow :global(.product-button) {
+  font-size: .875rem;
+  line-height: 1.4;
+}
+
 .secondaryAction:global(.product-button) {
   border-color: rgba(255, 255, 255, .16);
   background: rgba(255, 255, 255, .035);

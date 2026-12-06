@@ -653,6 +653,7 @@ test("a long deal chat keeps the page and composer fixed while history scrolls",
 for (const withFreight of [false, true]) {
 test(`deal chat guides verification through completion ${withFreight ? "with freight" : "without freight"}`, async ({ page }) => {
   const { deal, delivery } = await scenario(page, "quotation");
+  await page.clock.setFixedTime(new Date(at(1, "12:00")));
   delivery.blockers = [];
   delivery.screening_hold = false;
   const terms: Schemas["SalesTerms-Output"] = {
@@ -705,12 +706,15 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
     }
     return route.fulfill({ json: preview });
   });
-  await page.route(`**/deals/${dealId}/seller-quote/issue`, route => {
+  let allowApproval!: () => void;
+  const approval = new Promise<void>(resolve => { allowApproval = resolve; });
+  await page.route(`**/deals/${dealId}/seller-quote/issue`, async route => {
+    await approval;
     advance();
     delivery.phase = "awaiting_buyer";
     delivery.record.quote = receipt(1, "12:10", "已批准报价");
     delivery.record.sales_offers = [{
-      number: 1, reference: "Q-PCE-R01", issued_at: at(1, "12:10"), valid_to: null, terms,
+      number: 1, reference: "Q-PCE-R01", issued_at: at(1, "12:10"), valid_to: null, terms: offer.draft?.terms ?? terms,
       documents: { en: "issued-quote-en", de: "issued-quote-de" },
     }];
     if (withFreight) items.push({ position: items.length + 1, role: "assistant", channel: "web",
@@ -787,7 +791,7 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
     await workflow.getByRole("button", { name: "添加承运报价" }).click();
     await workflow.getByLabel("承运方／服务").fill("Sea freight");
     await workflow.getByLabel("运费成本（EUR）").fill("1600");
-    await workflow.getByLabel("预计运输天数").fill("42");
+    await workflow.getByLabel("预计运输天数").fill("2");
     await workflow.getByLabel("承运报价有效至").fill("2099-12-20");
     await workflow.getByRole("button", { name: "选择此方案" }).click();
     await workflow.getByLabel("向买方收取的运费（EUR）").fill("1850");
@@ -804,6 +808,16 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await expect(page.getByText("已重新生成报价 PDF", { exact: true })).toBeVisible();
   expect(generations).toBe(2);
   await workflow.getByRole("button", { name: "批准报价，进入买方确认" }).click();
+  try {
+    const approving = workflow.getByRole("button", { name: "正在批准…" });
+    await expect(approving).toBeVisible();
+    const fontSize = await approving.evaluate(button => getComputedStyle(button).fontSize);
+    for (const name of ["编辑报价", "重新生成"]) {
+      await expect(workflow.getByRole("button", { name, exact: true })).toHaveCSS("font-size", fontSize);
+    }
+  } finally {
+    allowApproval();
+  }
   await expect(workflow.getByRole("button", { name: "确认接受，进入交付" })).toBeDisabled();
   await workflow.getByLabel("上传接受确认文件", { exact: true }).setInputFiles({
     name: "chat-signed.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
@@ -821,13 +835,15 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await expect(workflow.getByLabel("买方到货期限")).toHaveValue("2026-12-06T17:00");
   await expect(workflow.getByLabel("买方可验收开始")).toHaveValue("2026-12-03T09:00");
   await expect(workflow.getByLabel("买方可验收结束")).toHaveValue("2026-12-03T11:00");
-  await workflow.getByLabel("预计运输时长").fill("24");
-  await workflow.getByLabel("我方最早可验收").fill("2026-12-03T08:30");
-  await workflow.getByLabel("验收时长").fill("120");
-  await workflow.getByLabel("买方可验收开始").fill("2026-12-03T09:00");
-  await workflow.getByLabel("买方可验收结束").fill("2026-12-03T11:00");
+  await expect(workflow.getByLabel("预计运输时长")).toHaveValue(withFreight ? "48" : "24");
+  await expect(workflow.getByLabel("我方最早可验收")).toHaveValue("2026-12-03T09:00");
+  await expect(workflow.getByLabel("验收后准备")).toHaveValue("30");
+  await expect(workflow.getByLabel("截货时间")).toHaveValue("2026-12-03T12:00");
+  await expect(workflow.getByLabel("固定发运时间")).toHaveValue("2026-12-03T13:00");
+  await workflow.getByLabel("验收后准备").fill("0");
   await workflow.getByRole("button", { name: "预览安排" }).click();
   await workflow.getByRole("button", { name: "确认安排" }).click();
+  await expect.poll(() => delivery.record.inputs?.release_minutes).toBe(0);
   for (const milestone of ["验收", "发运", "到货"]) {
     await workflow.getByRole("button", { name: `记录${milestone}结果` }).click();
     const reply = page.getByRole("article", { name: `记录${milestone}结果`, exact: true });
