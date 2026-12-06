@@ -257,6 +257,58 @@ test("password login, recovery and public assets stay reachable", async ({ reque
   expect((await request.get("/api/v1/session")).status()).toBe(401);
 });
 
+test("password login keeps the button busy after a successful response", async ({ page }) => {
+  await page.route("**/api/v1/auth/password", async route => {
+    expect(route.request().method()).toBe("POST");
+    // Same-document navigation leaves the form mounted so the success handler's
+    // final state is observable. A real redirect replaces the whole document.
+    await route.fulfill({ json: { return_to: "/sign-in#login-succeeded" } });
+  });
+
+  await page.goto("/sign-in");
+  await page.getByLabel("工作邮箱").fill("buyer@example.org");
+  await page.getByLabel("密码").fill("member-pass");
+  await page.getByRole("button", { name: "登录知球", exact: true }).click();
+  await expect(page).toHaveURL(/\/sign-in#login-succeeded$/);
+  await expect(page.getByRole("button", { name: "登录中…", exact: true })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "登录知球", exact: true })).toBeEnabled();
+});
+
+for (const [name, mode, message] of [
+  ["an HTTP error", "http", "邮箱或密码有误。"],
+  ["a transport error", "transport", "登录暂时不可用，请稍后再试。"],
+] as const) {
+  test(`password login restores the form after ${name}`, async ({ page }) => {
+    await page.route("**/api/v1/auth/password", async route => {
+      if (mode === "http") {
+        await route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { message } }),
+        });
+        return;
+      }
+      await route.abort();
+    });
+    await page.goto("/sign-in?return_to=%2Ftwins");
+    const email = page.getByLabel("工作邮箱");
+    const password = page.getByLabel("密码");
+    await email.fill("buyer@example.org");
+    await password.fill("member-pass");
+    const submit = page.getByRole("button", { name: "登录知球", exact: true });
+
+    await submit.click();
+
+    await expect(submit).toBeEnabled();
+    await expect(submit).toHaveText("登录知球");
+    await expect(page.getByRole("alert").filter({ hasText: message })).toHaveText(message);
+    await expect(email).toHaveValue("buyer@example.org");
+    await expect(password).toHaveValue("member-pass");
+    await expect(page).toHaveURL(/\/sign-in\?/);
+  });
+}
+
 test("workspace stays hidden while the browser rechecks the session, including a rejected check", async ({ context, page }) => {
   await context.addCookies([{ name: "ldt_session", value: validToken, url: "http://127.0.0.1:3108" }]);
   let release!: () => void;

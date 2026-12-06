@@ -36,12 +36,12 @@ export function PasswordForm({ returnTo }: { returnTo: string }) {
       const result = await response.json();
       if (!response.ok) {
         setError(result.error?.message ?? "登录失败，请重试。");
+        setBusy(false);
         return;
       }
       window.location.assign(result.return_to);
     } catch {
       setError("登录暂时不可用，请稍后再试。");
-    } finally {
       setBusy(false);
     }
   }
