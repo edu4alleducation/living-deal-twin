@@ -816,6 +816,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/preparation/packing-sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Packing Sheet */
+        post: operations["preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/preparation/{number}/{kind}.pdf": {
         parameters: {
             query?: never;
@@ -2438,6 +2455,11 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post */
+        Body_preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post: {
+            /** File */
+            file: string;
+        };
         /** Body_publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post */
         Body_publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post: {
             /**
@@ -3423,6 +3445,8 @@ export interface components {
              * @default false
              */
             locked_prices: boolean;
+            /** Planned Dispatch Date */
+            planned_dispatch_date?: string | null;
             /** Procedures */
             procedures?: {
                 [key: string]: string;
@@ -3676,6 +3700,11 @@ export interface components {
              */
             seller_tax_id: string;
             /**
+             * Ship To Address
+             * @default
+             */
+            ship_to_address: string;
+            /**
              * Shipper
              * @default
              */
@@ -3765,6 +3794,11 @@ export interface components {
              * @default
              */
             seller_tax_id: string;
+            /**
+             * Ship To Address
+             * @default
+             */
+            ship_to_address: string;
             /**
              * Shipper
              * @default
@@ -8458,6 +8492,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post: {
+        parameters: {
+            query?: {
+                release_number?: number | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipmentPackage-Output"][];
                 };
             };
             /** @description Validation Error */

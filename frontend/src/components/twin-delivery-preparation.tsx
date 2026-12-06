@@ -78,8 +78,9 @@ function ChecklistEditor({ checklist, onChange, procedures, dealId, readOnly }: 
   </div>;
 }
 
-function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readOnly }: {
+function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readOnly, plannedDate, importPackingSheet }: {
   shipment: Shipment; onChange: (value: Shipment) => void; lockedPrices: boolean; lockedFreight: boolean; readOnly: boolean;
+  plannedDate?: string | null; importPackingSheet: (file: File) => void;
 }) {
   const lines = shipment.lines ?? [];
   const packages = shipment.packages ?? [];
@@ -92,12 +93,14 @@ function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readO
   return <div className="grid gap-4">
     <div className="grid gap-3 sm:grid-cols-2">
       {([["seller_address", "卖方地址"], ["buyer_address", "买方地址"], ["consignee", "收货方"],
-        ["order_reference", "采购订单编号"], ["delivery_term", "贸易术语"], ["delivery_place", "约定交货地点"],
+        ["ship_to_address", "收货地址"], ["order_reference", "采购订单编号"], ["delivery_term", "贸易术语"], ["delivery_place", "约定交货地点"],
         ["payment_terms", "付款条件"]] as const).map(([key, label]) =>
         <TextInput key={key} label={label} value={shipment[key]} maxLength={key === "order_reference" || key === "delivery_term" ? 80 : undefined}
           onChange={value => onChange({ ...shipment, [key]: value })} />)}
       <Field label="发运日期"><input type="date" className={fieldClass()} value={shipment.dispatch_date ?? ""}
         onChange={event => onChange({ ...shipment, dispatch_date: event.target.value || null })} /></Field>
+      {plannedDate && !shipment.dispatch_date && !readOnly && <Button type="button" tone="quiet" className="justify-self-start self-end"
+        onClick={() => onChange({ ...shipment, dispatch_date: plannedDate })}>采用计划发运日期 · {plannedDate}</Button>}
       <Field label="币种"><input className={fieldClass()} value={shipment.currency ?? ""} maxLength={3}
         readOnly={lockedPrices} onChange={event => onChange({ ...shipment, currency: event.target.value.toUpperCase() || null })} /></Field>
     </div>
@@ -136,6 +139,13 @@ function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readO
     {!lockedPrices && !readOnly && <Button type="button" tone="quiet" className="justify-self-start" disabled={lines.length >= 30}
       onClick={() => onChange({ ...shipment, lines: [...lines, { sku: "", description: "", quantity: 1, unit: "pcs", hs_code: "", origin: "" }] })}>添加货物</Button>}
     <h3 className="font-semibold">装箱明细 <span className="ml-2 text-sm font-normal text-slate-300">{packages.filter(item => item.checked).length}/{packages.length} 已核对</span></h3>
+    {!readOnly && <Field label={packages.length ? "导入新包装表 PDF（替换草稿装箱明细）" : "导入包装表 PDF"}>
+      <input type="file" accept=".pdf,application/pdf" className={fieldClass()} onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = "";
+        if (file) importPackingSheet(file);
+      }} />
+    </Field>}
     {packages.map((item, index) => <fieldset key={index} className="grid min-w-0 gap-3 rounded-lg border border-white/15 p-3">
       <legend className="px-1 text-sm font-semibold">包装 {index + 1}</legend>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -228,6 +238,22 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
     }
   }
 
+  async function importPackingSheet(file: File) {
+    if (!data || busy || !editable) return;
+    setBusy(true);
+    setError("");
+    setFeedback(undefined);
+    try {
+      const packages = await productApi.previewPackingSheet(dealId, releaseNumber, file);
+      setData(current => current && { ...current, dispatch: { ...current.dispatch, packages } });
+      setFeedback({ mode: "dispatch", text: "已填入装箱明细，请核对后保存。" });
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : "暂时无法读取包装表，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <div className="grid gap-4">
     {!data && !error && <p role="status">读取交付资料中…</p>}
     {data && <>
@@ -248,6 +274,7 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
           ? <ChecklistEditor checklist={data.inspection} dealId={dealId} procedures={data.procedures}
             readOnly={!editable} onChange={inspection => setData({ ...data, inspection })} />
           : <DispatchEditor shipment={data.dispatch} lockedPrices={data.locked_prices ?? false} lockedFreight={data.locked_freight ?? false} readOnly={!editable}
+            plannedDate={data.planned_dispatch_date} importPackingSheet={file => void importPackingSheet(file)}
             onChange={dispatch => setData({ ...data, dispatch })} />}
       </fieldset>
       {editable && <div className="flex flex-wrap justify-end gap-2">

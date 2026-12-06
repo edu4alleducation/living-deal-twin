@@ -24,10 +24,10 @@ from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
 from app.services import delivery, delivery_preparation, delivery_receipts, trade_review
-from app.services.delivery_preparation_models import DeliveryPreparation, DispatchDraft, InspectionChecklist
+from app.services.delivery_preparation_models import DeliveryPreparation, DispatchDraft, InspectionChecklist, ShipmentPackage
 from app.services.delivery_preparation_pdf import DocumentKind, render
 from app.services.documents import MAX_PDF_BYTES
-from app.services.mutations import lock_deal, require_revision
+from app.services.mutations import lock_deal, require_editor, require_revision
 
 router = APIRouter(prefix="/api/v1", tags=["delivery"])
 
@@ -218,6 +218,18 @@ def get_delivery_preparation(
     db: Session = Depends(get_db), identity: Identity = Depends(get_current_identity),
 ):
     return delivery_preparation.view(db, _get_deal(db, identity, deal_id), release_number)
+
+
+@router.post("/deals/{deal_id}/delivery/preparation/packing-sheet", response_model=list[ShipmentPackage])
+def preview_packing_sheet(
+    deal_id: UUID, release_number: Annotated[int | None, Query(ge=1, le=100)] = None,
+    file: UploadFile = File(), db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    require_editor(identity)
+    deal = _get_deal(db, identity, deal_id)
+    preparation = delivery_preparation.view(db, deal, release_number)
+    return delivery_preparation.read_packing_sheet(file.file.read(MAX_PDF_BYTES + 1), preparation.dispatch)
 
 
 def _editable_preparation(db, identity, deal_id, revision, release_number):

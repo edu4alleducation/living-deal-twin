@@ -69,6 +69,7 @@ def render(issue: DispatchIssue, kind: DocumentKind, *, logo: bytes | None = Non
         ("Seller / exporter", f"{issue.seller}\n{shipment.seller_address}"),
         ("Buyer / bill to", issue.buyer + (f"\n{shipment.buyer_address}" if shipment.buyer_address else "")),
         ("Consignee", shipment.consignee),
+        ("Ship to", shipment.ship_to_address),
         ("Shipper", shipment.shipper),
         ("Exporter registration", "" if packing else shipment.seller_tax_id),
         ("Importer registration", "" if packing else shipment.buyer_tax_id),

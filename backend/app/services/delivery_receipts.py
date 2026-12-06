@@ -8,7 +8,7 @@ added together. See docs/delivery-receipts.md for the supported document layouts
 
 import re
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -21,7 +21,7 @@ from app.db.models import Company, Deal, DealParty, Opportunity
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services.documents import PrivateStorage, parse_enquiry_pdf
-from app.services.purchase_schedule import MODEL
+from app.services.purchase_schedule import MODEL, parse_delivery_parties
 from app.services.sales_quote_pdf import BUYER_ACCEPTANCE
 
 ORDER_ID = r"[A-Z0-9][A-Z0-9.-]{0,49}"
@@ -56,6 +56,7 @@ class OrderScope:
     quantities: dict[str, int]
     accepted_on: date | None
     releases: tuple[dict[str, int], ...] = ()
+    delivery_parties: dict[str, str] = field(default_factory=dict)
 
 
 def reviewed_document(
@@ -85,7 +86,7 @@ def _lines(document: EvidenceDocument, settings: Settings) -> list[str]:
     return _pdf_lines(_document_bytes(document, settings))
 
 
-def _pdf_lines(data: bytes | None) -> list[str]:
+def _pdf_lines(data: bytes | None, *, preserve_case: bool = False) -> list[str]:
     if not data:
         return []
     try:
@@ -97,7 +98,7 @@ def _pdf_lines(data: bytes | None) -> list[str]:
     if parsed.incomplete_pages:
         return []
     return [
-        " ".join(line.split()).casefold()
+        " ".join(line.split() if preserve_case else line.casefold().split())
         for _, text in parsed.pages
         for line in text.splitlines()
         if line.strip()
@@ -443,11 +444,12 @@ def read_order_releases(
 
 def verify_order_document(db: Session, deal: Deal, document: EvidenceDocument, settings: Settings) -> OrderScope:
     buyer = _order_buyer(db, deal)
-    scope = _order_scope(_lines(document, settings), buyer) if buyer else None
+    lines = _pdf_lines(_document_bytes(document, settings), preserve_case=True) if buyer else []
+    scope = _order_scope([line.casefold() for line in lines], buyer) if buyer else None
     if scope is None:
         raise APIError(422, "delivery_order_scope_required",
                        "请选择可核对本商机买方、订单号、型号和数量的已审核买方确认单。")
-    return scope
+    return replace(scope, delivery_parties=parse_delivery_parties("\n".join(lines)))
 
 
 def verify_quotation_document(db: Session, deal: Deal, document: EvidenceDocument, settings: Settings) -> None:

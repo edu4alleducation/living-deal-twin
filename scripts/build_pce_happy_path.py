@@ -17,6 +17,7 @@ from demo_pdf import BODY_FONT, make_pdf, make_pdf_bytes, table
 
 
 BUYER = "PCE Deutschland GmbH"
+BUYER_ADDRESS = "Im Langel 26, 59872 Meschede, Germany"
 CONTACT = "Mara Feldwick"
 EORI = "DE7222203"
 REGISTRATION = "HRB 8430"
@@ -48,6 +49,11 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             "Contact listed for document routing. Purchasing authority remains unconfirmed.",
             "Issue: 02 December 2026 | Revision: 01 | Purchasing file: Fire-water renewal",
             "Delivery terms: DAP Meschede, Germany.",
+            *((f"Buyer / Bill-to address: {BUYER_ADDRESS}",
+               f"Consignee: {BUYER}",
+               f"Ship-to address: {BUYER_ADDRESS}",
+               "Ship-to designation applies to this rehearsal.")
+              if not wireless_monitoring else ()),
             f"Packing unit reference: {CASE}",
             f"Proposed import declarant: {BUYER}",
             f"Proposed EORI: {EORI}",
@@ -91,6 +97,17 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             ), (2.2, 2.7)),
         )),) if not wireless_monitoring else ()),
     ), style="buyer")
+
+    if not wireless_monitoring:
+        write("03a-发运-包装表", "Warehouse packing sheet", (
+            ("Shipment and package details", (
+                "Rehearsal measurements. Internal review copy.",
+                "Purchase order: PO-PCE-2612",
+                "Package columns: mark | type | length cm | width cm | height cm | net kg | gross kg | model | quantity | serial",
+                "Package: PCE-SK01 | Plywood crate | 220 | 120 | 125 | 910 | 970 | HL-F160 | 1 | PCE-160-01",
+                "Package: PCE-SK02 | Plywood crate | 220 | 120 | 125 | 910 | 970 | HL-F160 | 1 | PCE-160-02",
+            )),
+        ))
 
     write("02-Buyer-registration", "Buyer identification record", (
         ("Published company information", (

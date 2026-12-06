@@ -760,6 +760,10 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
     revision: delivery.revision, inspection: { items: [] }, dispatch: { buyer_address: "Meschede", lines: [], packages: [] },
     locked_prices: true, locked_freight: withFreight, quotation_reference: "Q-PCE-R01", issues: [],
   } }));
+  await page.route(`**/deals/${dealId}/delivery/preparation/packing-sheet`, route => route.fulfill({ json: [{
+    mark: "PCE-SK01", kind: "Plywood crate", length_cm: "220", width_cm: "120", height_cm: "125",
+    net_kg: "910", gross_kg: "970", checked: false, items: [{ sku: "HL-F160", quantity: 2, serials: "PCE-160-01 / PCE-160-02" }],
+  }] }));
   await page.route(`**/deals/${dealId}/delivery`, route => {
     if (route.request().method() === "PUT") {
       advance();
@@ -858,6 +862,11 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await deliveryTabs.getByRole("tab", { name: "验收清单" }).press("ArrowRight");
   const dispatch = deliveryCard.getByRole("tabpanel", { name: "发运单据" });
   await dispatch.getByLabel("买方地址").fill("Meschede, Deutschland");
+  await dispatch.getByLabel("导入包装表 PDF", { exact: true }).setInputFiles({
+    name: "packing.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await expect(dispatch.getByLabel("包装标记")).toHaveValue("PCE-SK01");
+  await expect(dispatch.getByLabel("已核对包装")).not.toBeChecked();
   await deliveryTabs.getByRole("tab", { name: "发运单据" }).press("Home");
   await expect(deliveryCard.getByRole("tabpanel", { name: "交付安排" }).getByLabel("验收后准备")).toHaveValue("0");
   await deliveryTabs.getByRole("tab", { name: "验收清单" }).click();

@@ -31,6 +31,24 @@ TABLE_LAYOUTS = (
 )
 CELL_MODEL = re.compile(rf"{MODEL}(?: [\w -]{{1,50}})?", re.I)
 CELL_QUANTITY = re.compile(rf"{QUANTITY}\s*(?P<unit>{UNITS})?", re.I)
+DELIVERY_PARTY_LABELS = {
+    "buyer_address": {"buyer / bill-to address", "bill-to address", "buyer address", "买方地址", "账单地址"},
+    "ship_to_address": {"ship-to address", "shipping address", "delivery address", "收货地址", "送货地址"},
+    "consignee": {"consignee", "收货方", "收货人"},
+}
+
+
+def parse_delivery_parties(text: str) -> dict[str, str]:
+    values: dict[str, set[str]] = {key: set() for key in DELIVERY_PARTY_LABELS}
+    for line in text.splitlines():
+        label, _, value = line.strip().replace("：", ":", 1).partition(":")
+        value = value.strip()
+        if not 0 < len(value) <= 500:
+            continue
+        for key, labels in DELIVERY_PARTY_LABELS.items():
+            if label.strip().casefold() in labels:
+                values[key].add(value)
+    return {key: next(iter(entries)) for key, entries in values.items() if len(entries) == 1}
 
 
 def _table_rows(lines):
@@ -92,7 +110,8 @@ def parse_purchase_lines(parsed) -> list[dict]:
 def record_purchase_schedule(db, deal, actor, source, parsed) -> None:
     lines = parse_purchase_lines(parsed)
     timing = parse_buyer_delivery_timing(parsed)
-    if not lines and not timing:
+    parties = parse_delivery_parties("\n".join(text for _, text in parsed.pages))
+    if not lines and not timing and not parties:
         return
 
     scope = (DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id)
@@ -128,12 +147,14 @@ def record_purchase_schedule(db, deal, actor, source, parsed) -> None:
             deal_id=deal.id,
             revision=deal.revision,
             sequence=sequence + 1,
-            kind="enquiry.purchase_schedule" if lines else "enquiry.delivery_timing",
+            kind=("enquiry.purchase_schedule" if lines else "enquiry.delivery_timing" if timing
+                  else "enquiry.delivery_parties"),
             actor_id=actor.user_id,
             payload_json={
                 "items": items,
                 "buyer_delivery_timing": timing,
-                "summary": f"记录 {len(items)} 项采购明细。" if lines else "记录询盘中的交付时间要求。",
+                "buyer_delivery_parties": parties,
+                "summary": f"记录 {len(items)} 项采购明细。" if lines else "记录询盘中的交付信息。",
             },
             occurred_at=utc_now(),
         )
@@ -161,6 +182,20 @@ def buyer_delivery_timing_payload(deal):
             DealEvent.workspace_id == deal.workspace_id,
             DealEvent.deal_id == deal.id,
             DealEvent.kind.in_(("enquiry.purchase_schedule", "enquiry.delivery_timing")),
+        )
+        .order_by(DealEvent.revision.desc(), DealEvent.sequence.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def buyer_delivery_parties_payload(deal):
+    return (
+        select(DealEvent.payload_json["buyer_delivery_parties"])
+        .where(
+            DealEvent.workspace_id == deal.workspace_id,
+            DealEvent.deal_id == deal.id,
+            DealEvent.kind.in_(("enquiry.purchase_schedule", "enquiry.delivery_timing", "enquiry.delivery_parties")),
         )
         .order_by(DealEvent.revision.desc(), DealEvent.sequence.desc())
         .limit(1)

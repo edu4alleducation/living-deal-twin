@@ -67,6 +67,7 @@ class ShipmentPackage(StrictModel):
 class DispatchDraft(StrictModel):
     seller_address: Text = ""
     buyer_address: Text = ""
+    ship_to_address: Text = ""
     consignee: Text = ""
     shipper: Text = ""
     transport_mode: Code = ""
@@ -105,6 +106,7 @@ class DeliveryPreparation(StrictModel):
     inspection: InspectionChecklist
     dispatch: DispatchDraft
     quotation_reference: str = ""
+    planned_dispatch_date: date | None = None
     locked_prices: bool = False
     locked_freight: bool = False
     issues: list[DispatchIssue]

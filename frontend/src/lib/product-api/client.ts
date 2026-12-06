@@ -326,6 +326,11 @@ const uncachedProductApi = {
             json("POST", { base_revision: revision, document_id: documentId })),
     getDeliveryPreparation: (dealId: string, releaseNumber?: number) =>
         request<Schemas["DeliveryPreparation"]>(`/deals/${id(dealId)}/delivery/preparation${query({ release_number: releaseNumber })}`),
+    previewPackingSheet: (dealId: string, releaseNumber: number | undefined, file: File) => {
+        const body = new FormData();
+        body.set("file", file);
+        return request<Schemas["ShipmentPackage-Output"][]>(`/deals/${id(dealId)}/delivery/preparation/packing-sheet${query({ release_number: releaseNumber })}`, { method: "POST", body });
+    },
     saveInspectionChecklist: (dealId: string, body: Schemas["InspectionPreparationEdit"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/preparation/inspection`, json("PUT", body)),
     saveDispatchPreparation: (dealId: string, body: Schemas["DispatchPreparationEdit"]) =>

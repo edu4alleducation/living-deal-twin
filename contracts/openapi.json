@@ -590,6 +590,20 @@
         "title": "Body_preview_compliance_upload_api_v1_workspace_records_compliance_preview_post",
         "type": "object"
       },
+      "Body_preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post",
+        "type": "object"
+      },
       "Body_publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post": {
         "properties": {
           "description": {
@@ -3716,6 +3730,18 @@
             "title": "Locked Prices",
             "type": "boolean"
           },
+          "planned_dispatch_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Dispatch Date"
+          },
           "procedures": {
             "additionalProperties": {
               "type": "string"
@@ -4526,6 +4552,12 @@
             "title": "Seller Tax Id",
             "type": "string"
           },
+          "ship_to_address": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Ship To Address",
+            "type": "string"
+          },
           "shipper": {
             "default": "",
             "maxLength": 500,
@@ -4683,6 +4715,12 @@
             "default": "",
             "maxLength": 80,
             "title": "Seller Tax Id",
+            "type": "string"
+          },
+          "ship_to_address": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Ship To Address",
             "type": "string"
           },
           "shipper": {
@@ -17569,6 +17607,129 @@
           }
         },
         "summary": "Update Inspection Checklist",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/preparation/packing-sheet": {
+      "post": {
+        "operationId": "preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "release_number",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Release Number"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_preview_packing_sheet_api_v1_deals__deal_id__delivery_preparation_packing_sheet_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ShipmentPackage-Output"
+                  },
+                  "title": "Response Preview Packing Sheet Api V1 Deals  Deal Id  Delivery Preparation Packing Sheet Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Packing Sheet",
         "tags": [
           "delivery"
         ]

@@ -21,8 +21,12 @@ from app.services.delivery_preparation_models import (
     DispatchIssue,
     InspectionChecklist,
     InspectionItem,
+    PackageItem,
     ShipmentLine,
+    ShipmentPackage,
 )
+from app.services.documents import parse_pdf
+from app.services.purchase_schedule import buyer_delivery_parties_payload
 
 
 def accepted_offer(record: delivery.DeliveryRecord):
@@ -94,17 +98,29 @@ def _order_scope(db: Session, deal: Deal, record: delivery.DeliveryRecord):
 
 
 def _defaults(db: Session, deal: Deal, record: delivery.DeliveryRecord, plan: delivery.DeliveryPlan) -> DispatchDraft:
-    _, _, address = _parties(db, deal)
+    seller, _, address = _parties(db, deal)
     offer = accepted_offer(record)
     terms = offer.terms if offer else None
     scope = _order_scope(db, deal, record)
+    enquiry = db.scalar(select(buyer_delivery_parties_payload(deal))) or {}
+    parties = {**enquiry, **(scope.delivery_parties if scope else {})}
     quantities = (plan.items if isinstance(plan, delivery.DeliveryRelease)
                   else {line.sku.upper(): line.quantity for line in terms.lines} if terms
                   else scope.quantities if scope else {})
     priced = {line.sku.upper(): line for line in terms.lines} if terms else {}
     actual = plan.actual.get("dispatch")
+    dispatch_date = None
+    if actual and actual.outcome == "dispatched":
+        dispatch_date = actual.actual_date or (
+            actual.actual_at.astimezone(ZoneInfo("Asia/Shanghai")).date() if actual.actual_at else None
+        )
     return DispatchDraft(
         seller_address=address,
+        shipper=seller,
+        buyer_address=parties.get("buyer_address", ""),
+        ship_to_address=parties.get("ship_to_address", ""),
+        consignee=parties.get("consignee", ""),
+        carrier=terms.freight.option.carrier if terms and terms.freight and terms.freight.option else "",
         order_reference=scope.reference if scope else "",
         currency=terms.currency if terms else None,
         delivery_term=terms.delivery_term if terms else "",
@@ -117,7 +133,7 @@ def _defaults(db: Session, deal: Deal, record: delivery.DeliveryRecord, plan: de
         freight_charge=(terms.freight.charge if terms and terms.freight
                         and (not record.releases or plan is min(record.releases, key=lambda item: item.number))
                         else None),
-        dispatch_date=actual.actual_date if actual else None,
+        dispatch_date=dispatch_date,
         lines=[ShipmentLine(
             sku=sku.upper(), description=(priced[sku.upper()].description or sku) if sku.upper() in priced else sku,
             quantity=quantity, unit_price=priced[sku.upper()].unit_price if sku.upper() in priced else None,
@@ -131,6 +147,7 @@ def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPrepara
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
     plan = delivery.release_plan(record, release_number)
     offer = accepted_offer(record)
+    planned_departure = plan.last_assignment.freight.departure if plan.last_assignment else None
     return DeliveryPreparation(
         revision=deal.revision,
         inspection=plan.inspection_checklist or suggest_inspection(db, deal, plan),
@@ -139,9 +156,44 @@ def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPrepara
             plan.dispatch_issues[-1].quotation_reference if plan.dispatch_issues else ""),
         locked_prices=offer is not None,
         locked_freight=bool(offer and offer.terms.freight),
+        planned_dispatch_date=(planned_departure.astimezone(ZoneInfo("Asia/Shanghai")).date()
+                               if planned_departure else None),
         issues=plan.dispatch_issues,
         procedures=_procedure_options(db, deal),
     )
+
+
+def read_packing_sheet(data: bytes, shipment: DispatchDraft) -> list[ShipmentPackage]:
+    parsed = parse_pdf(data)
+    packages = []
+    references = set()
+    fields = ("mark", "kind", "length_cm", "width_cm", "height_cm", "net_kg", "gross_kg")
+    try:
+        for _, text in parsed.pages:
+            for line in text.splitlines():
+                label, _, content = line.strip().partition(":")
+                label = label.casefold()
+                if label in {"purchase order", "采购订单编号"}:
+                    references.add(content.strip().casefold())
+                if label not in {"package", "包装"}:
+                    continue
+                *values, sku, quantity, serials = (part.strip() for part in content.split("|"))
+                if not all(values) or not (sku and quantity) or len(packages) >= 60:
+                    raise ValueError("Missing package fields")
+                item = PackageItem(sku=sku.upper(), quantity=quantity, serials=serials)
+                packages.append(ShipmentPackage(**dict(zip(fields, values, strict=True)), items=[item]))
+    except ValueError as exc:
+        raise APIError(422, "invalid_packing_sheet", "请核对包装表的尺寸、重量、型号和数量。") from exc
+    if not packages or parsed.incomplete_pages or len({pack.mark.casefold() for pack in packages}) != len(packages):
+        raise APIError(422, "invalid_packing_sheet", "请使用含独立包装标记和完整包装行的包装表 PDF。")
+    quantities: Counter[str] = Counter()
+    for pack in packages:
+        for item in pack.items:
+            quantities[item.sku] += item.quantity
+    if (not shipment.lines or quantities != Counter({line.sku.upper(): line.quantity for line in shipment.lines})
+            or (shipment.order_reference and references and references != {shipment.order_reference.casefold()})):
+        raise APIError(422, "packing_sheet_order_mismatch", "包装表的型号和数量须与本批订单一致。")
+    return packages
 
 
 def save_inspection(db: Session, deal: Deal, actor: Identity, record: delivery.DeliveryRecord,

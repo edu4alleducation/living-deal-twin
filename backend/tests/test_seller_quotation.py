@@ -126,6 +126,9 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
                 "Request for quotation",
                 "Please quote 2 units of HL-F160 Electric vertical turbine fire pump assembly.",
                 "Delivery terms: DAP Meschede, Germany.",
+                "Buyer / Bill-to address: Buying Office 10, Meschede, Germany",
+                "Ship-to address: Proposed Logistics Yard, Meschede, Germany",
+                f"Consignee: {BUYER}",
                 "Include one Moxa AWK-1137C-EU bridge per pump.",
                 "Buyer delivery deadline: 2026-12-09 17:00+08:00",
                 "Buyer witness window: 2026-12-07 15:00+08:00 to 16:30",
@@ -166,6 +169,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
                     f"Buyer: {BUYER}",
                     "Purchase order: PO-PCE-2612",
                     "Ordered: 2 HL-F160 pumps",
+                    "Ship-to address: Confirmed Warehouse 4, Meschede, Germany",
                 ]
             ),
         )
@@ -278,6 +282,21 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     assert preparation["dispatch"]["freight_charge"] == ("225" if with_freight else None)
     assert Decimal(preparation["dispatch"]["lines"][0]["unit_price"]) == 8000
     assert preparation["dispatch"]["order_reference"] == "po-pce-2612"
+    assert preparation["dispatch"]["buyer_address"] == "Buying Office 10, Meschede, Germany"
+    assert preparation["dispatch"]["ship_to_address"] == "Confirmed Warehouse 4, Meschede, Germany"
+    assert preparation["dispatch"]["consignee"] == BUYER
+    assert preparation["dispatch"]["carrier"] == ("Internal Carrier" if with_freight else "")
+    packing_rows = [
+        "Purchase order: PO-PCE-2612",
+        "Package: PCE-SK01 | Plywood crate | 220 | 120 | 125 | 910 | 970 | HL-F160 | 1 | PCE-160-01",
+    ]
+    packing_url = f"{preparation_url}/packing-sheet"
+    call("POST", packing_url, 422, files={"file": ("packing.pdf", _text_pdf(packing_rows), "application/pdf")})
+    packing_rows.append("Package: PCE-SK02 | Plywood crate | 220 | 120 | 125 | 910 | 970 | HL-F160 | 1 | PCE-160-02")
+    packages = call("POST", packing_url, files={"file": ("packing.pdf", _text_pdf(packing_rows), "application/pdf")}).json()
+    assert [package["items"][0]["serials"] for package in packages] == ["PCE-160-01", "PCE-160-02"]
+    assert all(not package["checked"] for package in packages)
+    assert call("GET", preparation_url).json()["dispatch"]["packages"] == []
     checklist = call("PUT", f"{preparation_url}/inspection", json={
         "base_revision": preparation["revision"],
         "checklist": {"reviewed": True, "items": [{"instruction": "Verify the duty point",
@@ -314,6 +333,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     assert "555.00" not in document_text(invoice)
     assert issue["reference"] in document_text(invoice)
     assert "PCE-SK01" in document_text(packing)
+    assert "Confirmed Warehouse 4" in document_text(packing)
     assert "16,000.00" not in document_text(packing)
     assert call("GET", f"{preparation_url}/1/invoice.pdf").content == invoice.content
 
