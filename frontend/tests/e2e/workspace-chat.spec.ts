@@ -843,7 +843,8 @@ for (const [check, label, partyLabel] of [
     let uploaded = false;
     const delivery = () => ({
       revision, phase: "review", record: {}, blockers: revision === 3 ? [] : [label],
-      trade_reviews: revision === 2 ? [{ key: check, document_id: docId, filename: "Trade.pdf" }] : [],
+      trade_reviews: revision === 3 ? [] : [{ key: check, status: "unresolved",
+        ...(revision === 2 ? { document_id: docId, filename: "Trade.pdf" } : {}) }],
     });
     const upload = { role: "user", position: 2, details: { filename: "Trade.pdf" } };
     const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [
@@ -888,7 +889,13 @@ for (const [check, label, partyLabel] of [
     }));
 
     await page.goto(`/?deal=${dealId}`);
-    if (selectTask) await page.getByRole("button", { name: label, exact: true }).click();
+    const right = page.getByRole("complementary", { name: "商机详情" });
+    if (selectTask) {
+      await page.getByRole("button", { name: label, exact: true }).click();
+      await expect(right.getByRole("button", { name: new RegExp(label), expanded: true })).toBeVisible();
+      await expect(right.getByText(/出口贸易资料 · 待补充/)).toHaveCount(0);
+      await expect(right.getByRole("button", { name: "上传 PDF", exact: true })).toHaveCount(0);
+    }
     const composer = page.getByRole("group", { name: "消息编辑器" });
     await composer.locator('input[type="file"]').setInputFiles({
       name: "Trade.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
@@ -896,6 +903,9 @@ for (const [check, label, partyLabel] of [
     await composer.getByRole("button", { name: "发送", exact: true }).click();
     await expect(composer.getByRole("button", { name: "移除待处理事项" })).toHaveCount(0);
     await page.getByRole("button", { name: `复核资料 · ${label}` }).click();
+    await expect(right.getByRole("link", { name: "贸易资料 · 第 1 页" })).toBeVisible();
+    await expect(right.getByRole("button", { name: "复核通过", exact: true })).toBeVisible();
+    await expect(right.getByRole("button", { name: "替换 PDF", exact: true })).toHaveCount(0);
     await expect(composer.getByText("商品编码：841370")).toBeVisible({ timeout: 12_000 });
     await expect(composer.getByText(`${partyLabel}：Example Company Ltd.`)).toBeVisible();
     await expect(composer.getByRole("link", { name: "贸易资料 · 第 1 页" }))

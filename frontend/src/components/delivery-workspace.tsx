@@ -544,7 +544,7 @@ export function ShipmentTradeReview({ dealId, check, documentId, filename, busy,
   </div>;
 }
 
-export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvidence, onChange, inline = false }: {
+export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvidence, onChange, inline = false, compact = false }: {
   item: Schemas["TradeReviewItem"];
   dealId: string;
   revision: number;
@@ -553,6 +553,7 @@ export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview
   onEvidence: (id: string) => void;
   onChange: (result: Case) => void;
   inline?: boolean;
+  compact?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -590,22 +591,20 @@ export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview
     }));
   }
 
-  return <details open={inline || undefined} className={`${styles.tradeReviewRow} rounded-xl border border-white/15 p-3 text-sm`}>
-    <summary className="cursor-pointer font-medium">{label} · {item.status === "met" ? "已核对" :
-      item.status === "not_met" ? "未通过" : documentId ? "待复核" : "待补充"}</summary>
-    <div className={styles.evidenceUploadRow}>
+  const content = <>
+    {(!compact || canUpload) && <div className={styles.evidenceUploadRow}>
       {canUpload ? <Button type="button" tone="quiet" disabled={busy} onClick={() => fileInput.current?.click()}>
         {documentId ? "替换 PDF" : "上传 PDF"}
       </Button> : null}
       <span className={styles.evidenceStatus}>{statusLabel}</span>
-      <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" disabled={busy || !canUpload}
+      {canUpload && <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" disabled={busy}
         aria-label={`上传${label} PDF`}
         onChange={event => {
           const file = event.target.files?.[0];
           event.target.value = "";
           if (file) void run(() => productApi.submitTradeEvidence(dealId, item.key, revision, file));
-        }} />
-    </div>
+        }} />}
+    </div>}
     {documentId && item.key !== "counterparty_identity" && <ShipmentTradeReview key={documentId} dealId={dealId} check={item.key}
       documentId={documentId} filename={item.filename} busy={busy} onApprove={canReview ? () => {
         void run(() => productApi.decideTradeEvidence(dealId, item.key, {
@@ -638,6 +637,12 @@ export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview
     </form> : null}
     {busy ? <p role="status">正在提交…</p> : null}
     {error ? <p role="alert" className="mt-2 text-rose-200">{error}</p> : null}
+  </>;
+  if (compact) return content;
+  return <details open={inline || undefined} className={`${styles.tradeReviewRow} rounded-xl border border-white/15 p-3 text-sm`}>
+    <summary className="cursor-pointer font-medium">{label} · {item.status === "met" ? "已核对" :
+      item.status === "not_met" ? "未通过" : documentId ? "待复核" : "待补充"}</summary>
+    {content}
   </details>;
 }
 

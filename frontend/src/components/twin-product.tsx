@@ -168,7 +168,6 @@ export function TwinProduct({ deal, sectionProps, evidenceGuidance }: TwinProduc
           <dl><dt>核验说明</dt><dd>{displayBusinessText(packetExplanation(sectionProps, finding)) ?? "尚无核验结果"}</dd>{requirement.test_conditions?.length ? <><dt>测试条件</dt><dd>{requirement.test_conditions.join("、")}</dd></> : null}</dl>
           {evidenceGuidance?.id === requirement.id && evidenceGuidance.content}
           <div className={styles.sources}><span>来源</span>{sources.map(evidenceId => <RequirementSource key={evidenceId} label={<><Icon name="quote" size={13} />{sourceTitle(deal, evidenceId, requirement)}</>}><SourceEvidence deal={deal} evidenceId={evidenceId} source={sourceFor(evidenceId)} sectionProps={sectionProps} /></RequirementSource>)}</div>
-          {sectionProps.nativeEvidence && deal.status === "active" && sectionProps.capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence") && requirement.review_status !== "proposed" && ["buyer_document", "documented_minimum_performance"].includes(requirement.rule_type ?? "") ? <Button type="button" tone="quiet" disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onEvaluateRequirement(requirement.id)}>上传核验资料</Button> : null}
           {canReview ? <div className={styles.review}><RequirementReviewForm requirement={requirement} busy={sectionProps.busyAction !== null} onReview={sectionProps.onReviewRequirement} /></div> : null}
           </> : null}
         </div>

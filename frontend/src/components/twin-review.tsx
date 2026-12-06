@@ -293,25 +293,22 @@ function VerificationDisclosure({ deal, finding, sources, sectionProps }: { deal
 function ActionControls({ deal, finding, section, sectionProps }: { deal: DealDetail; finding: Finding; section: "risks" | "compliance"; sectionProps: SectionProps }) {
   const actions = deal.actions.filter(action => action.state === "open" &&
     (action.finding_id === finding.id || (!action.finding_id && actionSection(deal, action) === section)));
-  const canUpload = deal.status === "active" && sectionProps.capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence");
   const canResolve = deal.status === "active" && sectionProps.capabilities.includes("deal_write") && deal.allowed_commands.includes("edit");
-  if (!actions.length) return null;
+  if (!canResolve || !actions.some(action => action.allowed_commands.includes("acknowledge") || action.allowed_commands.includes("dismiss"))) return null;
   return <div className={detailStyles.panelActions}>{actions.flatMap(action => [
-    action.allowed_commands.includes("supply_evidence") && canUpload ? <button key={`${action.id}-upload`} type="button" className={detailStyles.panelAction} disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onUpload(action.id)}>补充资料</button> : null,
-    action.allowed_commands.includes("acknowledge") && canResolve ? <button key={`${action.id}-ack`} type="button" className={detailStyles.panelAction} disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onResolve(action, "acknowledge")}>确认已处理</button> : null,
-    action.allowed_commands.includes("dismiss") && canResolve ? <button key={`${action.id}-dismiss`} type="button" className={detailStyles.panelAction} disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onResolve(action, "dismiss")}>关闭行动</button> : null,
+    action.allowed_commands.includes("acknowledge") ? <button key={`${action.id}-ack`} type="button" className={detailStyles.panelAction} disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onResolve(action, "acknowledge")}>确认已处理</button> : null,
+    action.allowed_commands.includes("dismiss") ? <button key={`${action.id}-dismiss`} type="button" className={detailStyles.panelAction} disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onResolve(action, "dismiss")}>关闭行动</button> : null,
   ])}</div>;
 }
 
 function TradeReview({ deal, data, finding, check, state, sectionProps }: { deal: DealDetail; data: DeliveryCase; finding?: Finding; check?: components["schemas"]["TradeReviewItem"]["key"]; state: ReturnType<typeof useDeliveryCase>; sectionProps: SectionProps }) {
   const item = data.trade_reviews?.find(review => review.key === (finding?.check_key ?? check));
   const { session } = useSession();
-  if (!item) return null;
+  if (!item?.document_id) return null;
   const canWrite = sectionProps.capabilities.includes("deal_write") && deal.allowed_commands.includes("edit");
   const canReview = canWrite && Boolean(session && (session.role === "owner" || session.user.id === data.trade_reviewer_id));
   return <div className={detailStyles.panelReview}><TradeEvidenceForm item={item} dealId={deal.id} revision={data.revision}
-    canUpload={canWrite && sectionProps.capabilities.includes("evidence_upload")}
-    canReview={canReview} onEvidence={sectionProps.onEvidence} onChange={result => state.setData(result)} inline /></div>;
+    canUpload={false} canReview={canReview} onEvidence={sectionProps.onEvidence} onChange={result => state.setData(result)} compact /></div>;
 }
 
 function ScreeningApproval({ deal, data, finding, check: explicitCheck, state, sectionProps }: { deal: DealDetail; data: DeliveryCase; finding?: Finding; check?: components["schemas"]["ScreeningApproval"]["check"]; state: ReturnType<typeof useDeliveryCase>; sectionProps: SectionProps }) {
