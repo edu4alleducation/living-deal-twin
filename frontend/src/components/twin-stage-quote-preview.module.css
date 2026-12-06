@@ -15,6 +15,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: visible;
+  padding: 8px;
 }
 
 .editorPanel,

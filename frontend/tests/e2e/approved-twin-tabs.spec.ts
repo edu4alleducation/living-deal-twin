@@ -391,6 +391,13 @@ test("quote language dropdown stays aligned inside the zoomed deal workspace", a
   expect(popup!.x + popup!.width).toBeLessThan(page.viewportSize()!.width);
   await menu.getByRole("option", { name: "English" }).click();
   await expect(page.getByRole("link", { name: "下载 PDF" })).toHaveAttribute("href", /quote-en/);
+  await page.setViewportSize({ width: 800, height: 900 });
+  const quote = page.getByRole("complementary", { name: "报价预览" });
+  await expect(quote.locator("..")).toHaveCSS("overflow-x", "auto");
+  const panel = (await quote.boundingBox())!;
+  const scroller = (await quote.locator("..").boundingBox())!;
+  expect(panel.x - scroller.x).toBeGreaterThanOrEqual(5);
+  expect(scroller.x + scroller.width - (panel.x + panel.width)).toBeGreaterThanOrEqual(5);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 

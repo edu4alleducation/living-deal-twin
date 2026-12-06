@@ -244,5 +244,5 @@
 /* Preserve the approved desktop composition and keep the embedded identity fixed. */
 .verificationContent { display:flex; flex-direction:column; flex:1; min-height:0; }
 @media (max-width:800px) {
-  .verificationContent { overflow-y:auto; overscroll-behavior-y:contain; padding: 8px; }
+  .verificationContent { overflow-y:auto; overscroll-behavior-y:contain; }
 }

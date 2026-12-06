@@ -50,6 +50,9 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     const content = preview.getByRole("region", { name: "证据档案", exact: true });
     const card = preview.locator('#twin-inspector');
     const cardBounds = await card.boundingBox();
+    const sceneBounds = (await card.locator("..").boundingBox())!;
+    expect(cardBounds!.x - sceneBounds.x).toBeGreaterThanOrEqual(8);
+    expect(sceneBounds.x + sceneBounds.width - (cardBounds!.x + cardBounds!.width)).toBeGreaterThanOrEqual(8);
     const cardTitle = card.getByRole("heading", { name: /^证据档案/ });
     const cardTitleBounds = await cardTitle.boundingBox();
     if (viewport.width > 800) {

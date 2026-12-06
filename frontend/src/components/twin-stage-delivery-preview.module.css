@@ -1267,6 +1267,7 @@
   .layout {
     display: flex;
     overflow: auto;
+    padding: 8px;
   }
 
   .card {
