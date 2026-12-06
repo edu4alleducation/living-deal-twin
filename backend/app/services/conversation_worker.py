@@ -85,7 +85,12 @@ def process_one(db, settings, provider, *, position=None):
                     if deal is not None and job.channel == "web" and not job.payload
                     and job.details.get("action") == "message" and not job.details.get("task") else None
                 )
-                if preparation:
+                if job.details.get("action") == "quick_question" and deal:
+                    release = job.details.get("release_number")
+                    result = delivery_chat.preparation_reply(db, deal, job.content, release) or deal_assistant.quick_question_reply(
+                        db, actor, provider, deal, job.content, release,
+                    )
+                elif preparation:
                     result = preparation
                 elif job.details.get("action") == "report_delay" and deal:
                     result = _report_delay(db, actor, workspace, deal, job, provider)

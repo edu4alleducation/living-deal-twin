@@ -664,7 +664,8 @@
             "enum": [
               "message",
               "report_delay",
-              "delivery_help"
+              "delivery_help",
+              "quick_question"
             ],
             "title": "Action",
             "type": "string"

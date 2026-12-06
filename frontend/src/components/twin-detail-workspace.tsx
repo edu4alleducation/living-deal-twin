@@ -26,6 +26,7 @@ import stageStyles from "./twin-stages-preview.module.css";
 import { TwinVerificationStage } from "./twin-verification-stage";
 import { TwinQuoteStage } from "./twin-stage-quote";
 import { TwinBuyerStage } from "./twin-stage-buyer";
+import type { ChatWorkflowStage } from "./deal-chat-workflow";
 import type { DealPaneRequest } from "./chat-details-dialog";
 import { TwinDeliveryStage } from "./twin-stage-delivery";
 
@@ -64,7 +65,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
 
 type WorkflowTab = "overview" | "verification" | "commercial" | "quote" | "buyer" | "delivery" | "activity";
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialChecklist, initialStage, initialRelease, embedded = false, pinned = false, toolsTarget, request, onReturnToChat }: TwinDetailProps & { embedded?: boolean; pinned?: boolean; toolsTarget?: HTMLElement | null; request?: DealPaneRequest | null; onReturnToChat?: (release?: number) => void }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialChecklist, initialStage, initialRelease, embedded = false, pinned = false, toolsTarget, request, onReturnToChat, onStageChange, onSelectRelease }: TwinDetailProps & { embedded?: boolean; pinned?: boolean; toolsTarget?: HTMLElement | null; request?: DealPaneRequest | null; onReturnToChat?: (release?: number) => void; onStageChange?: (stage: ChatWorkflowStage) => void; onSelectRelease?: (number: number) => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -90,6 +91,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const currentTab = activeTab === "commercial"
     ? deliveryReached ? "delivery" : buyerReached ? "buyer" : quoteReached ? "quote" : "verification"
     : activeTab === "quote" && !quoteReached || activeTab === "buyer" && !buyerReached || activeTab === "delivery" && !deliveryReached ? "overview" : activeTab;
+  useEffect(() => {
+    if (!delivery || currentTab === "activity") return;
+    onStageChange?.(currentTab === "overview" ? "verification" : currentTab);
+  }, [currentTab, delivery, onStageChange]);
   const returnFromActivity = useRef<WorkflowTab>("overview");
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
   const [historyLoading, setHistoryLoading] = useState(() => !peekApiRead("getActivity", dealId));
@@ -571,7 +576,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         : stageIndex === 1 ? <div className={stageStyles.quotationWorkspace}><TwinQuoteStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("buyer")} /></div>
         : stageIndex === 2 ? <div className={stageStyles.buyerWorkspace}><TwinBuyerStage deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("delivery")} /></div>
         : <div className={stageStyles.deliveryWorkspace} data-embedded={embedded || undefined} tabIndex={embedded ? 0 : undefined}><TwinDeliveryStage deal={deal} state={deliveryCase} schedule={schedule} setSchedule={setSchedule} scheduleError={scheduleError} retrySchedule={retrySchedule} canEdit={nativeEvidence && canWrite} canManageLifecycle={nativeEvidence && Boolean(sessionState.session?.capabilities.includes("deal_write"))} initialRelease={initialRelease} initialChecklist={initialChecklist}
-          navigation={request?.section ? request : undefined} onChanged={() => void loadDeal()} inDrawer={embedded} /></div>}
+          navigation={request?.section ? request : undefined} onChanged={() => void loadDeal()} onSelectRelease={onSelectRelease} inDrawer={embedded} /></div>}
       <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={event => void onFileSelected(event)} />
       {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={closeEvidence} onDocument={nativeEvidence && !companyEvidence ? openDocument : undefined} /> : null}
     </div>

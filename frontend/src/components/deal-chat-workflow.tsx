@@ -29,7 +29,7 @@ export function chatWorkflowStage(value: string | null): ChatWorkflowStage | und
 export function DealChatWorkflow({ dealId, state, footer, initialStage, preview, incomingProof, onChange, onShowReply, onShowVerification, onOpenDelivery, pinnedDetails, releaseNumber }: {
   dealId: string;
   state: ReturnType<typeof useDeliveryCase>;
-  footer: HTMLSpanElement;
+  footer: HTMLSpanElement | null;
   initialStage?: ChatWorkflowStage;
   preview?: { revision: number; language: string };
   incomingProof?: { id: string; acceptedOn: string | null };
@@ -140,7 +140,7 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
         </> : <Button type="button" aria-haspopup="dialog" onClick={() => onOpenDelivery()}>打开交付</Button>}
       </div>
     </GuidedDealReply>}
-    {createPortal(<>
+    {!pinnedDetails && footer && createPortal(<>
       {stage === "quote" && <button type="button" onClick={() => navigate("verification")}>返回查看核验</button>}
       {stage === "buyer" && <button type="button" onClick={() => navigate("quote")}>返回查看报价</button>}
       {stage === "delivery" && <button type="button" onClick={() => navigate("buyer")}>返回查看买方确认</button>}

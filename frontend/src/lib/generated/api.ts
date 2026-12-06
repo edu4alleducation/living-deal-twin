@@ -2520,7 +2520,7 @@ export interface components {
              * @default message
              * @enum {string}
              */
-            action: "message" | "report_delay" | "delivery_help";
+            action: "message" | "report_delay" | "delivery_help" | "quick_question";
             /** File */
             file?: string | null;
             /** Release Number */

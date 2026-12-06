@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import styles from "./chat-home.module.css";
+import type { ChatWorkflowStage } from "./deal-chat-workflow";
 
 type TitleTarget = { id: string; title: string };
 const DealDetail = dynamic(() => import("./twin-detail-workspace").then(module => module.TwinDetailContent), {
@@ -59,11 +60,11 @@ export type DealPaneRequest = {
   sequence: number;
 };
 
-export function PinnedDealDetails({ id, request, release, toolsTarget, onReturnToChat }: {
-  id: string; request: DealPaneRequest | null; release?: number; toolsTarget: HTMLElement | null; onReturnToChat: (release?: number) => void;
+export function PinnedDealDetails({ id, request, release, toolsTarget, onReturnToChat, onStageChange, onSelectRelease }: {
+  id: string; request: DealPaneRequest | null; release?: number; toolsTarget: HTMLElement | null; onReturnToChat: (release?: number) => void; onStageChange: (stage: ChatWorkflowStage) => void; onSelectRelease: (number: number) => void;
 }) {
   return <aside className={styles.pinnedDetails} id="chat-deal-details" aria-label="商机详情">
-    <DealDetail key={id} dealId={id} embedded pinned toolsTarget={toolsTarget} request={request} initialRelease={release} onReturnToChat={onReturnToChat} />
+    <DealDetail key={id} dealId={id} embedded pinned toolsTarget={toolsTarget} request={request} initialRelease={release} onReturnToChat={onReturnToChat} onStageChange={onStageChange} onSelectRelease={onSelectRelease} />
   </aside>;
 }
 

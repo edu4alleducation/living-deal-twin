@@ -168,6 +168,45 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
   await expect(composer.getByText(guide)).toHaveCount(0);
 });
 
+test("the paper plane sends a quick question for the visible stage and preserves the draft", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000676";
+  const feed = { id: chatId, deal_id: dealId, items: [], next_cursor: null };
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: {
+    revision: 2, phase: "awaiting_buyer", blockers: [], record: { quotation_verified: {} },
+  } }));
+  const question = "哪些要求还缺证据？";
+  await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
+    const body = route.request().postData()!;
+    expect(body).toContain("quick_question");
+    expect(body).toContain(question);
+    expect(body).not.toContain("未发送的草稿");
+    return route.fulfill({ status: 202, json: { ...feed, items: [
+      { role: "user", channel: "web", position: 1, content: question, details: { action: "quick_question" } },
+      { role: "assistant", channel: "web", position: 2, content: "仍需补齐实测报告。", details: {} },
+    ] } });
+  });
+  await page.goto(`/?deal=${dealId}`);
+  const composer = page.getByRole("group", { name: "消息编辑器" });
+  const trigger = composer.getByRole("button", { name: "快捷提问", exact: true });
+  const toolbar = page.getByLabel("首页对话工具栏");
+  await expect(toolbar.getByRole("group", { name: "商机操作" })).toBeVisible();
+  await expect(trigger).toHaveText("");
+  const input = composer.getByRole("textbox", { name: "输入消息" });
+  await input.fill("未发送的草稿");
+  await trigger.click();
+  const menu = composer.getByRole("group", { name: "快捷提问选项" });
+  await expect(menu.getByRole("button", { name: "买方已确认了吗？" })).toBeVisible();
+  await trigger.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await page.getByRole("navigation", { name: "商机阶段" }).getByRole("button", { name: "核验与证据" }).click();
+  await trigger.click();
+  await menu.getByRole("button", { name: question }).click();
+  await expect(page.getByText("仍需补齐实测报告。")).toBeVisible();
+  await expect(input).toHaveValue("未发送的草稿");
+});
+
 test("deal chat shows one stage action and dates the buyer acceptance", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";

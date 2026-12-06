@@ -64,6 +64,7 @@ export type TwinDeliveryStageProps = {
   navigation?: { section?: "delivery" | "inspection"; sequence: number };
   inDrawer?: boolean;
   onChanged: () => void;
+  onSelectRelease?: (number: number) => void;
 };
 
 const EMPTY_VALUES: PlanValues = {
@@ -386,7 +387,7 @@ export function TwinDeliveryStage({
   initialRelease,
   initialChecklist,
   navigation,
-  onChanged,
+  onChanged, onSelectRelease,
   inDrawer,
 }: TwinDeliveryStageProps) {
   const data = state.data;
@@ -967,6 +968,7 @@ export function TwinDeliveryStage({
       {releaseRows.map(row => <button key={row.number} type="button" className={styles.headerTool} aria-pressed={activeRelease === row.number} disabled={planningBusy || actionBusy} onClick={() => {
         if (row.number === activeRelease) return;
         setSelectedRelease(row.number);
+        onSelectRelease?.(row.number);
         setPreviewPlan(null);
         setAdjustingConditions(false);
         closeEdit();

@@ -23,6 +23,14 @@ import styles from "./workspace-chat.module.css";
 const RequirementReviewForm = dynamic(() => import("./twin-detail-sections").then(module => module.RequirementReviewForm));
 const IssuedQuotePreview = dynamic(() => import("./twin-stage-quote").then(module => module.IssuedQuotePreview));
 
+const dealQuestions = ["总结当前商机", "还缺什么？", "下一步做什么？"];
+const stageQuestions = {
+  verification: { title: "核验与证据", questions: ["哪些要求还缺证据？", "买方筛查结果是什么？"] },
+  quote: { title: "我方报价", questions: ["报价批准了吗？", "报价什么时候截止？"] },
+  buyer: { title: "买方确认", questions: ["买方已确认了吗？", "买方确认还差什么？"] },
+  delivery: { title: "交付", questions: ["查看验收清单", "预计什么时候到货？"] },
+} satisfies Record<ChatWorkflowStage, { title: string; questions: string[] }>;
+
 type Feed = components["schemas"]["ConversationFeed"];
 type IssuedQuote = components["schemas"]["SalesIssue"];
 type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
@@ -177,7 +185,7 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onReject, 
   </>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage, pinnedDetails, dealToolsRef, dealToolsInert }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage, pinnedDetails, dealHeadingTarget, viewedStage }: {
   dealId: string | null;
   savedId?: string;
   initialDeliveryRelease?: number;
@@ -191,8 +199,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   onRename?: (chat: { id: string; title: string }) => void;
   onViewDeal?: (section?: "delivery" | "inspection", findingId?: string) => void;
   pinnedDetails?: boolean;
-  dealToolsRef?: (element: HTMLDivElement | null) => void;
-  dealToolsInert?: boolean;
+  dealHeadingTarget?: HTMLElement | null;
+  viewedStage?: ChatWorkflowStage;
   onEndInspectionReport?: () => void;
   onMutation?: () => void;
   welcome?: ReactNode;
@@ -211,6 +219,18 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [task, setTask] = useState(resume?.task ?? "");
   const [requirementDetail, setRequirementDetail] = useState<Pick<DealDetail, "requirements" | "documents">>();
   const taskGuidanceId = useId();
+  const quickQuestionsId = useId();
+  const [quickQuestionsOpen, setQuickQuestionsOpen] = useState(false);
+  const quickQuestions = useRef<HTMLDivElement>(null);
+  const quickButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!quickQuestionsOpen) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !quickQuestions.current?.contains(event.target)) setQuickQuestionsOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    return () => document.removeEventListener("pointerdown", dismiss);
+  }, [quickQuestionsOpen]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
@@ -310,6 +330,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const releases = delivery?.record.releases ?? [];
   const releaseNumber = releases.some(release => release.number === initialDeliveryRelease)
     ? initialDeliveryRelease : source === "backend" ? releases[0]?.number : undefined;
+  const promptStage = viewedStage ?? initialWorkflowStage ?? (delivery?.phase === "ongoing" || delivery?.phase === "completed" ? "delivery"
+    : delivery?.phase === "awaiting_buyer" ? "buyer" : delivery?.record.quotation_verified || delivery?.record.quote ? "quote" : "verification");
+  const actualDelivery = (releases.find(release => release.number === releaseNumber) ?? delivery?.record)?.actual;
+  const deliveryPrompt = actualDelivery?.dispatch?.outcome === "dispatched" ? "预计什么时候到货？"
+    : actualDelivery?.inspection?.outcome === "passed" ? "查看发运单据" : "查看验收清单";
+  const contextualQuestions = promptStage !== "delivery" ? stageQuestions[promptStage].questions
+    : [...new Set([deliveryPrompt, "预计什么时候到货？"])];
   const order = delivery?.record.order;
   const confirmationUrl = order?.confirmation_document_id && dealId
     ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
@@ -632,7 +659,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     wasReplying.current = replying;
   }, [feed, replying, resume, inlineWorkflow, showWorkflowReply]);
 
-  async function send(prompt?: string) {
+  async function send(prompt?: string, quickQuestion = false) {
     if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
     if (reportDelay && hasAttachments) {
       setError("请移除附件，再用文字说明验收员无法到场的情况。");
@@ -651,7 +678,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     setBusy(true);
     setError("");
     const submittedTask = reportDelay || prompt || attachments.length > 1 ? "" : task;
-    setTask("");
+    if (!quickQuestion) setTask("");
     let uploadName: string | undefined;
     try {
       let target = threadId;
@@ -674,16 +701,18 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           if (index === 0) setDraft("");
         }
       } else {
-        const id = request.current ?? crypto.randomUUID();
-        request.current = id;
+        const id = quickQuestion ? crypto.randomUUID() : request.current ?? crypto.randomUUID();
+        if (!quickQuestion) request.current = id;
         setFeed(await productApi.sendConversationMessage(
-          target, id, text, null, reportDelay ? "report_delay" : "message",
+          target, id, text, null, quickQuestion ? "quick_question" : reportDelay ? "report_delay" : "message",
           submittedTask || undefined, reportDelay ? undefined : releaseNumber,
         ));
-        setDraft("");
+        if (!quickQuestion) setDraft("");
       }
-      onEndInspectionReport?.();
-      request.current = null;
+      if (!quickQuestion) {
+        onEndInspectionReport?.();
+        request.current = null;
+      }
     } catch (reason) {
       if (submittedTask) setTask(submittedTask);
       const message = actionText(reason);
@@ -847,21 +876,23 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       </button>,
       newChatControl,
     )}
-    {(!empty || dealId) && <div className={styles.scope} data-deal-tools={Boolean(dealToolsRef) || undefined}>
+    {pinnedDetails && dealHeadingTarget && createPortal(<>
+      {dealIdentity?.market && <span className={styles.chatMarket}>
+        <span aria-hidden="true">{regionFlag(dealIdentity.market)}</span>{regionLabel(dealIdentity.market)}
+      </span>}
+      <strong className={styles.dealScopeTitle}>{dealIdentity?.title || "当前商机"}
+        {dealIdentity?.company && <> · {dealIdentity.company}</>}
+      </strong>
+    </>, dealHeadingTarget)}
+    {!pinnedDetails && (!empty || dealId) && <div className={styles.scope}>
       <span className={styles.scopeName}>
-        {dealId ? <>
-          {dealIdentity?.market && <span className={styles.chatMarket}>
-            <span aria-hidden="true">{regionFlag(dealIdentity.market)}</span>{regionLabel(dealIdentity.market)}
-          </span>}
-          <strong className={styles.dealScopeTitle}>{dealIdentity?.title || "当前商机"}
-            {dealIdentity?.company && <> · {dealIdentity.company}</>}
-          </strong>
-        </> : <><Icon name="quote" size={16} />{chatTitle}</>}
+        {dealId ? <strong className={styles.dealScopeTitle}>{dealIdentity?.title || "当前商机"}
+          {dealIdentity?.company && <> · {dealIdentity.company}</>}
+        </strong> : <><Icon name="quote" size={16} />{chatTitle}</>}
         {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
           aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="pencil" size={15} /></button> : null}
       </span>
-      {dealToolsRef && <div ref={dealToolsRef} inert={dealToolsInert} className={styles.scopeTools} role="group" aria-label="商机操作" />}
-      {dealId && onViewDeal && !pinnedDetails && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
+      {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
     </div>}
     {home && empty && welcome}
     {order && !pinnedDetails && <div className={styles.orderAcceptance}>
@@ -903,6 +934,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const externalIssue = item.details?.delivery_event === "quote_issued" && typeof item.details.quote_document_id === "string"
           ? item.details.quote_document_id : null;
         const attachedProof = typeof item.details?.buyer_proof_document_id === "string" ? item.details.buyer_proof_document_id : null;
+        const preparationMode = (item.details?.delivery_preparation as { mode?: string } | undefined)?.mode;
+        const quickTarget = item.details?.quick_section === "inspection" || preparationMode === "inspection" ? "inspection"
+          : item.details?.quick_section === "delivery" || preparationMode === "dispatch" ? "delivery" : undefined;
         return <Fragment key={item.position}>
         {historyAttachments(item.position)}
         {verificationChecklists?.[0] === item && verificationIntro}
@@ -928,6 +962,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                 setTask(selected);
                 messageInput.current?.focus();
               } : undefined} /> : item.content && <p>{item.content}</p>}
+            {assistant && onViewDeal && quickTarget && <button type="button" className={styles.findingLink}
+              onClick={() => onViewDeal(quickTarget)}>{quickTarget === "inspection" ? "打开验收清单" : "查看交付安排"}</button>}
             {dealId && issuedQuote && <QuoteInHistory dealId={dealId} quote={issuedQuote} />}
             {dealId && externalIssue && <div className={styles.orderMilestone}>
               <a href={documentUrl(externalIssue)} target="_blank" rel="noreferrer">查看已批准报价</a>
@@ -977,7 +1013,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!stageReply && stageActions}
       <DealChatMascotSlot.Provider value={feed?.mascot_slot}>
-        {inlineWorkflow && workflowFooter && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
+        {inlineWorkflow && (workflowFooter || pinnedDetails) && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
           footer={workflowFooter} initialStage={initialWorkflowStage} pinnedDetails={pinnedDetails} releaseNumber={releaseNumber} onOpenDelivery={section => onViewDeal?.(section ?? "delivery")}
           preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply}
           onShowVerification={showVerification} />}
@@ -1005,7 +1041,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器">
       {!inlineWorkflow && selectedTaskPanel}
-      <form className={styles.messageForm} onSubmit={event => { event.preventDefault(); void send(); }}>
+      <form className={styles.messageForm} data-quick-questions={Boolean(dealId && !reportDelay) || undefined} onSubmit={event => { event.preventDefault(); void send(); }}>
         {hasAttachments && <div className={styles.composerAttachments} aria-label="待发送附件">
           {attachments.map(({ file, id }) => <div className={styles.attachment} key={id}>{file.name}
             <button type="button" disabled={busy} onClick={() => {
@@ -1030,6 +1066,31 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         }} />
         <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
           disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
+        {dealId && !reportDelay && <div className={styles.quickQuestions} ref={quickQuestions} onKeyDown={event => {
+          if (event.key !== "Escape" || !quickQuestionsOpen) return;
+          event.stopPropagation();
+          setQuickQuestionsOpen(false);
+          quickButton.current?.focus();
+        }}>
+          <button type="button" ref={quickButton} className={styles.quickButton} aria-label="快捷提问" title="快捷提问"
+            aria-expanded={quickQuestionsOpen} aria-controls={quickQuestionsOpen ? quickQuestionsId : undefined}
+            disabled={!threadId || replying || recording || hasAttachments}
+            onClick={() => setQuickQuestionsOpen(open => !open)}><Icon name="paper-plane" size={18} /></button>
+          {quickQuestionsOpen && <div id={quickQuestionsId} className={styles.quickMenu} role="group" aria-label="快捷提问选项">
+            {[{ title: "当前商机", questions: dealQuestions },
+              { title: stageQuestions[promptStage].title, questions: contextualQuestions }].map(group =>
+              <div key={group.title}>
+                <p>{group.title}</p>
+                {group.questions.map(question => <button type="button" key={question}
+                  disabled={replying || recording || hasAttachments}
+                  onClick={() => {
+                    setQuickQuestionsOpen(false);
+                    messageInput.current?.focus({ preventScroll: true });
+                    void send(question, true);
+                  }}>{question}</button>)}
+              </div>)}
+          </div>}
+        </div>}
         <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
           aria-describedby={task && threadId && !reportDelay ? taskGuidanceId : undefined}
           onChange={event => { request.current = null; setDraft(event.target.value); }}
@@ -1052,7 +1113,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </button>}
       </form>
     </div>
-    {dealId && !reportDelay && (shortcut || inlineWorkflow) && <div className={styles.shortcuts} aria-label={inlineWorkflow ? "商机对话导航" : undefined}>
+    {dealId && !reportDelay && (inlineWorkflow ? !pinnedDetails : shortcut) && <div className={styles.shortcuts} aria-label={inlineWorkflow ? "商机对话导航" : undefined}>
       {shortcut && <button type="button" disabled={replying || recording || hasAttachments ||
           Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
           if (draft !== shortcut || task) request.current = null;
@@ -1060,7 +1121,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           setDraft(shortcut);
           void send(shortcut);
         }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>}
-      {inlineWorkflow && <span className={styles.workflowLinks} ref={setWorkflowFooter} />}
+      {inlineWorkflow && !pinnedDetails && <span className={styles.workflowLinks} ref={setWorkflowFooter} />}
     </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={replying || recording} onClick={() => {

@@ -256,13 +256,6 @@ a.messageFile {
 }
 
 .scopeName { display: inline-flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
-.scope[data-deal-tools] { flex-wrap: nowrap; }
-.scope[data-deal-tools] > .scopeName { display: block; flex: 1; min-width: 0; }
-.scope[data-deal-tools] .chatMarket { margin-inline-end: .55rem; }
-.scopeTools { flex: none; margin-inline-start: auto; }
-.scopeTools > div { gap: 0; }
-.homeConversation .scopeTools button { padding: 0; background: transparent; color: #a9bad0; }
-.homeConversation .scopeTools button:hover { background: #ffffff12; color: #e2effb; }
 .dealScopeTitle { color: #edf4ff; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
 
 .panel input, .panel textarea, .homeConversation input, .homeConversation textarea {
@@ -548,3 +541,47 @@ a.messageFile {
   color: #c3d7eb;
 }
 .deliverySummary dd { margin: 0; color: #eaf4ff; }
+
+.quickQuestions { position: relative; }
+.composer .quickButton {
+  display: grid;
+  place-items: center;
+  padding: .35rem;
+  color: #acd4fc;
+  background: #28496a;
+}
+
+.homeConversation .messageForm[data-quick-questions] {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  gap: .35rem;
+}
+.homeConversation .messageForm[data-quick-questions] > .addAttachment { order: 0; grid-column: 1; }
+.homeConversation .messageForm[data-quick-questions] > .quickQuestions { order: 0; grid-column: 2; }
+.homeConversation .messageForm[data-quick-questions] > textarea { order: 0; grid-column: 3; }
+.homeConversation .messageForm[data-quick-questions] > button:last-child { order: 0; grid-column: 4; }
+.homeConversation .messageForm[data-quick-questions] .composerAttachments { grid-column: 1 / -1; }
+
+.quickMenu {
+  position: absolute;
+  z-index: 10;
+  inset-block-end: calc(100% + .65rem);
+  inset-inline-start: -2.4rem;
+  width: min(19rem, calc(100vw - 5rem));
+  max-height: min(22rem, 45dvh);
+  overflow: auto;
+  padding: .45rem;
+  border: 1px solid #4a6885;
+  border-radius: .65rem;
+  background: #162437;
+  box-shadow: 0 .5rem 1.6rem #0008;
+}
+
+.quickMenu > div + div { border-top: 1px solid #344e67; margin-top: .4rem; padding-top: .4rem; }
+.quickMenu p { padding: .3rem .55rem; color: #a9c0d8; }
+.composer .quickMenu button {
+  width: 100%;
+  text-align: start;
+  background: transparent;
+  color: #eaf3fd;
+}
+.composer .quickMenu button:hover:enabled, .composer .quickMenu button:focus-visible { background: #294764; }

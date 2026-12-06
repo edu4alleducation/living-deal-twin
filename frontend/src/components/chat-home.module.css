@@ -409,3 +409,14 @@
   max-height: 100%;
   border-radius: 0;
 }
+
+.toolbarActions, .dealHeader, .dealHeading {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+
+.toolbarActions, .dealTools { flex-shrink: 0; }
+.dealHeader, .dealHeading { min-width: 0; }
+.dealHeading { flex-wrap: wrap; gap: .15rem .5rem; font-size: .9rem; }
+.dealTools > div { gap: 0; }

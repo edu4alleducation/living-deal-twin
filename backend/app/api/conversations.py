@@ -588,7 +588,7 @@ def send_message(
     request_id: UUID = Form(),
     text: str = Form(default="", max_length=4000),
     task: str = Form(default="", max_length=500),
-    action: Literal["message", "report_delay", "delivery_help"] = Form(default="message"),
+    action: Literal["message", "report_delay", "delivery_help", "quick_question"] = Form(default="message"),
     release_number: int | None = Form(default=None, ge=1, le=9999),
     file: UploadFile | None = File(default=None),
     actor: Identity = Depends(get_current_identity),
@@ -602,6 +602,8 @@ def send_message(
     task = task.strip()
     if task and (not conversation.deal_id or action != "message"):
         raise APIError(422, "task_requires_deal", "请在对应商机对话中选择待处理事项。")
+    if action == "quick_question" and (not conversation.deal_id or not text or file):
+        raise APIError(422, "quick_question_requires_deal", "请在商机对话中选择快捷提问。")
     attachment = None
     if file:
         require_editor(actor)

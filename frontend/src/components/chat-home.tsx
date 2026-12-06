@@ -104,6 +104,11 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   const [overviewOpen, setOverviewOpen] = useState<DealPaneRequest | null>(null);
   const requestSequence = useRef(0);
   const [dealTools, setDealTools] = useState<HTMLDivElement | null>(null);
+  const [dealHeading, setDealHeading] = useState<HTMLDivElement | null>(null);
+  const [visibleStage, setVisibleStage] = useState<{ dealId: string; stage: ChatWorkflowStage }>();
+  const showStage = useCallback((stage: ChatWorkflowStage) => {
+    if (dealId) setVisibleStage(current => current?.dealId === dealId && current.stage === stage ? current : { dealId, stage });
+  }, [dealId]);
   const [intake, setIntake] = useState<{ file?: File }>();
 
   useEffect(() => {
@@ -232,13 +237,19 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
       }
     }}>
     <header className={styles.toolbar} aria-label="首页对话工具栏">
-      <div ref={setNewChatControl} />
-      <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
-        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
-        <Icon name="message" size={17} />对话
-        <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
-          aria-label={`${taskCount} 项待办`}>{taskCount}</span>
-      </button>
+      {split ? <div className={styles.dealHeader}>
+        <div ref={setDealHeading} className={styles.dealHeading} />
+        <div ref={setDealTools} inert={drawerOpen} className={styles.dealTools} role="group" aria-label="商机操作" />
+      </div> : <div ref={setNewChatControl} />}
+      <div className={styles.toolbarActions}>
+        {split && <div ref={setNewChatControl} />}
+        <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
+          aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
+          <Icon name="message" size={17} />对话
+          <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
+            aria-label={`${taskCount} 项待办`}>{taskCount}</span>
+        </button>
+      </div>
     </header>
     <div className={styles.workspace}>
     <div className={styles.stage}>
@@ -252,7 +263,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
           initialDeliveryRelease={deliveryRelease && deliveryRelease.dealId === dealId ? deliveryRelease.number : workflowRelease}
           newChatControl={intake ? null : newChatControl}
           renamed={renamed} onRename={setRenameTarget} onViewDeal={viewDeal} pinnedDetails={split}
-          dealToolsRef={split ? setDealTools : undefined} dealToolsInert={drawerOpen}
+          dealHeadingTarget={dealHeading} viewedStage={visibleStage?.dealId === dealId ? visibleStage?.stage : undefined}
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
           onRestart={restart}
           onMutation={retry}
@@ -271,7 +282,8 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     </div>
     {split && dealId && <div className={styles.detailSlot} inert={drawerOpen}>
       <PinnedDealDetails id={dealId} toolsTarget={dealTools} request={overviewOpen} release={deliveryRelease?.dealId === dealId ? deliveryRelease.number : workflowRelease}
-        onReturnToChat={returnToChat} />
+        onReturnToChat={returnToChat} onStageChange={showStage}
+        onSelectRelease={number => setDeliveryRelease({ dealId, number })} />
     </div>}
     {split && drawerOpen && <button type="button" className={styles.detailShade} aria-label="关闭对话列表" tabIndex={-1}
       onClick={() => drawer.current?.close()} />}

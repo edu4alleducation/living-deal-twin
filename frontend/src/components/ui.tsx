@@ -21,6 +21,7 @@ export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: n
     case "calendar": return <svg {...common}><rect x="3" y="5" width="18" height="16" rx="1" /><path d="M7 2v6M17 2v6M3 11h18M7 15h3M14 15h3M7 18h3" /></svg>;
     case "cube": return <svg {...common}><path d="m12 2 10 5v10l-10 5L2 17V7Z M2 7l10 5 10-5M12 12v10" /></svg>;
     case "spark": return <svg {...common}><path d="m12 2 1.6 6.4L20 10l-6.4 1.6L12 18l-1.6-6.4L4 10l6.4-1.6L12 2Z" /><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z" /></svg>;
+    case "paper-plane": return <svg {...common}><path d="m22 3-7 18-4.3-7.7L3 9l19-6ZM22 3 10.7 13.3" /></svg>;
     case "arrow": return <svg {...common}><path d="M5 12h13" /><path d="m13 6 6 6-6 6" /></svg>;
     case "chevron": return <svg {...common}><path d="m9 18 6-6-6-6" /></svg>;
     case "search": return <svg {...common}><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>;

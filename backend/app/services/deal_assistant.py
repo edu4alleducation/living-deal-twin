@@ -6,6 +6,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field, replace
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
@@ -204,6 +205,69 @@ def evidence_checklist_reply(
         **({"resolved_upload_checks": resolved} if resolved else {}),
         "sections": [{"label": label, "text": text} for label, text in checks],
     })
+
+
+def quick_question_reply(db, actor, provider, deal, text: str, release: int | None) -> AssistantReply:
+    from app.services.delivery import case_view, release_plan
+
+    if text in {"下一步做什么？", "买方已确认了吗？", "买方确认还差什么？", "预计什么时候到货？"}:
+        case = case_view(db, deal)
+        order = case.record.order
+        if text.startswith("买方"):
+            if order is None:
+                return AssistantReply("等待买方签回报价或采购确认。收到后，在「买方确认」登记。")
+            accepted = f" · {order.accepted_on}" if order.accepted_on else ""
+            return AssistantReply(f"已登记买方接受{accepted}。可在「买方确认」查看记录。")
+        if text == "下一步做什么？":
+            if case.phase in {"completed", "rejected"}:
+                return AssistantReply("商机已结束，无待处理事项。")
+            if case.phase == "review":
+                if case.blockers:
+                    return AssistantReply("先处理核验阻塞项：" + "、".join(case.blockers))
+                return AssistantReply("核对报价条款，生成 PDF 后批准报价。")
+            if case.phase == "awaiting_buyer":
+                return AssistantReply("收到买方签署文件后，在「买方确认」登记。")
+            if case.exceptions:
+                return AssistantReply("先处理交付复核事项：" + "、".join(case.exceptions))
+        if case.record.releases and release is None:
+            return AssistantReply("请先选择要查看的交付批次。")
+        plan = release_plan(case.record, release)
+        if text == "预计什么时候到货？":
+            recorded = plan.actual.get("arrival")
+            if recorded and recorded.outcome == "received":
+                return AssistantReply("本批已记录到货。可在「交付记录」查看实际签收时间。", {"quick_section": "delivery"})
+            eta = plan.carrier_eta or (plan.last_assignment.freight.arrival if plan.last_assignment else None)
+            if not eta:
+                return AssistantReply("当前没有已记录的预计到货时间。", {"quick_section": "delivery"})
+            local = eta.astimezone(ZoneInfo("Asia/Shanghai"))
+            return AssistantReply(f"预计 {local:%m/%d %H:%M} 到货（北京时间）。", {"quick_section": "delivery"})
+        actual = plan.actual
+        if actual.get("arrival") and actual["arrival"].outcome == "received":
+            return AssistantReply("本批已记录到货。全部批次完成后，可确认交付完成。", {"quick_section": "delivery"})
+        if actual.get("dispatch") and actual["dispatch"].outcome == "dispatched":
+            return AssistantReply("本批已发运。确认签收后，记录实际到货结果。", {"quick_section": "delivery"})
+        if actual.get("inspection") and actual["inspection"].outcome == "passed":
+            return AssistantReply("验收已通过。请核对发运单据，发运后登记实际发运结果。", {"quick_section": "delivery"})
+        assignment = plan.last_assignment
+        if plan.disruption and (not assignment or assignment.mode in {"remote_pending", "remote_declined"}):
+            return AssistantReply("请先确认新的验收安排。", {"quick_section": "delivery"})
+        if assignment:
+            return AssistantReply("按排程进行验收，完成后记录验收结果。", {"quick_section": "inspection"})
+        return AssistantReply("请先核对并确认交付安排。", {"quick_section": "delivery"})
+
+    fact = {
+        "总结当前商机": "summary", "还缺什么？": "missing", "哪些要求还缺证据？": "missing",
+        "买方筛查结果是什么？": "screening", "报价批准了吗？": "quote", "报价什么时候截止？": "deadline",
+    }.get(text)
+    if not fact:
+        return AssistantReply("此快捷提问已更新，请从菜单重新选择。")
+    query = feishu_workspace_answers.WorkspaceQuery(
+        sources=["deals"], terms=[], refers_to_thread=True, portfolio=False,
+        date_order="updated", current_fact=fact,
+    )
+    return _workspace_reply(feishu_workspace_answers.answer_workspace(
+        db, actor, provider, text, thread=deal, plan=query, structured_progress=True,
+    ))
 
 
 def reply(
