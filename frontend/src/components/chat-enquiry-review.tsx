@@ -1,10 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { regionLabel } from "@/lib/display-format";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { WorkspaceFile } from "@/lib/product-api/workspace-files";
+import { Icon } from "./ui";
 import styles from "./workspace-chat.module.css";
+
+type FindingGroup = "verified" | "pending" | "unmet";
+
+const findingGroupLabels: Record<FindingGroup, string> = {
+  verified: "已核对",
+  pending: "待核验",
+  unmet: "未满足",
+};
 
 function failure(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法处理询盘，请重试。";
@@ -17,14 +26,17 @@ export function ChatEnquiryReview({ fileId, onApproved }: { fileId: string; onAp
   const [writable, setWritable] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [openGroup, setOpenGroup] = useState<FindingGroup | null>(null);
+  const findingsRegionId = useId();
   const draft = file?.assessment;
   const approvedDeal = draft?.deal_id;
   const findings = (draft?.findings ?? []).filter(item =>
     !/^(知乎提供背景线索。|暂未取得知乎研究线索，)/.test(item.explanation));
-  const verified = findings.filter(item => item.status === "met").length;
-  const unmet = findings.filter(item => item.status === "not_met").length;
-  const pending = findings.length - verified - unmet - findings.filter(item => item.status === "not_applicable").length;
-  const source = <a href={`/files?selected=${encodeURIComponent(fileId)}`}>查看询盘原件</a>;
+  const findingsByGroup: Record<FindingGroup, typeof findings> = {
+    verified: findings.filter(item => item.status === "met"),
+    pending: findings.filter(item => !["met", "not_met", "not_applicable"].includes(item.status)),
+    unmet: findings.filter(item => item.status === "not_met"),
+  };
   useEffect(() => {
     let current = true;
     void Promise.all([productApi.getWorkspaceFile(fileId), productApi.getSession()]).then(([result, session]) => {
@@ -32,6 +44,7 @@ export function ChatEnquiryReview({ fileId, onApproved }: { fileId: string; onAp
       setFile(result);
       setTitle(result.assessment?.title ?? "");
       setWritable(session.role !== "viewer");
+      setOpenGroup(null);
     }).catch(reason => { if (current) setError(failure(reason)); });
     return () => { current = false; };
   }, [fileId, attempt]);
@@ -72,19 +85,33 @@ export function ChatEnquiryReview({ fileId, onApproved }: { fileId: string; onAp
       {!!draft.requirements?.length && <div className={styles.enquiryRequirements}><strong>买方要求</strong>
         <ul>{draft.requirements.map((requirement, index) => <li key={index}>{requirement}</li>)}</ul>
       </div>}
-      {(verified > 0 || pending > 0 || unmet > 0) && <p className={styles.enquiryChecks} aria-label="核验概况">
-        {verified > 0 && <span>已核对 {verified} 项</span>}
-        {pending > 0 && <span data-pending>待核验 {pending} 项</span>}
-        {unmet > 0 && <span data-pending>未满足 {unmet} 项</span>}
-      </p>}
+      {Object.values(findingsByGroup).some(group => group.length > 0) && <div className={styles.enquiryChecks} role="group" aria-label="核验概况">
+        {(Object.keys(findingGroupLabels) as FindingGroup[]).map(group => {
+          const count = findingsByGroup[group].length;
+          if (!count) return null;
+          const expanded = openGroup === group;
+          return <button key={group} type="button" className={styles.enquiryCheck} data-group={group}
+            data-active={expanded || undefined} aria-expanded={expanded} aria-controls={findingsRegionId}
+            onClick={() => setOpenGroup(current => current === group ? null : group)}>
+            <span>{findingGroupLabels[group]} {count} 项</span>
+          </button>;
+        })}
+      </div>}
+      <div id={findingsRegionId} className={styles.enquiryFindings} data-group={openGroup ?? undefined}
+        role="region" aria-label={openGroup ? `${findingGroupLabels[openGroup]}明细` : "核验明细"} hidden={!openGroup}>
+        {openGroup && <ul>
+          {findingsByGroup[openGroup].map((finding, index) => <li key={`${finding.kind}-${index}`}>
+            <Icon name={openGroup === "verified" ? "check" : openGroup === "unmet" ? "warning" : "clock"} size={16} />
+            <span className={styles.enquiryFindingExplanation}>{finding.explanation}</span>
+          </li>)}
+        </ul>}
+      </div>
       <div className={styles.enquiryActions}>
         {writable && <button className={styles.enquiryConfirm} type="submit" disabled={saving || !title.trim()}>
           {saving ? "正在创建商机…" : "确认创建商机"}
         </button>}
-        {source}
       </div>
       {saving && <p role="status">正在保存并核对创建结果。</p>}
     </form>}
-    {draft?.status !== "ready" && source}
   </div>;
 }
