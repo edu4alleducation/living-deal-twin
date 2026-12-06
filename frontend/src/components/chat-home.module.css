@@ -373,7 +373,6 @@
   display: grid;
   grid-template-columns: minmax(0, 40.7fr) minmax(0, 59.3fr);
   border-top: 1px solid #35475a;
-  border-start-start-radius: .85rem;
   overflow: clip;
 }
 

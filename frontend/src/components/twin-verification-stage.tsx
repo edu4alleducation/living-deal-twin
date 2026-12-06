@@ -121,7 +121,6 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
       <TwinOverview
         showTooltips={false}
         stacked={stacked}
-        graphHeading={<><h2 className={styles.verificationTitle}>核验与证据</h2><p className={styles.verificationSubtitle}>核对要求与证据，确认后进入报价。</p></>}
         deal={deal}
         selected={activePanel}
         counts={counts}

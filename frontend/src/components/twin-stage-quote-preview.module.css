@@ -7,91 +7,6 @@
   color: #e8eff7;
 }
 
-.header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 18px;
-  min-height: 64px;
-  margin-bottom: 16px;
-  flex-shrink: 0;
-}
-
-.headerCopy,
-.headerCopy h2,
-.headerCopy p {
-  min-width: 0;
-}
-
-.headerCopy h2 {
-  margin: 0;
-  color: #e1e9f3;
-  font-size: 20px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-
-.headerCopy p {
-  margin: 6px 0 0;
-  color: #91a5bb;
-  font-size: .875rem;
-  line-height: 1.6;
-}
-
-.assistCluster {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-height: 64px;
-  flex-shrink: 0;
-}
-
-.assistDog {
-  display: block;
-  width: 64px;
-  height: 64px;
-  flex: 0 0 64px;
-}
-
-.chatBubble {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 7px 11px;
-  border: 1px solid rgba(113, 164, 201, .42);
-  border-radius: 8px;
-  background: rgba(15, 24, 36, .72);
-  color: #c7dbea;
-  font-size: .875rem;
-  line-height: 1.3;
-  white-space: nowrap;
-}
-
-.chatBubble::before {
-  position: absolute;
-  top: 10px;
-  left: -5px;
-  width: 8px;
-  height: 8px;
-  border-bottom: 1px solid rgba(113, 164, 201, .42);
-  border-left: 1px solid rgba(113, 164, 201, .42);
-  background: rgba(15, 24, 36, .72);
-  content: "";
-  transform: rotate(45deg);
-}
-
-.chatBubble:hover,
-.chatBubble:focus-visible {
-  border-color: rgba(151, 191, 222, .7);
-  background: rgba(255, 255, 255, .07);
-  color: #eef6ff;
-  outline: none;
-}
-
 .layout {
   display: grid;
   grid-template-columns: minmax(0, 54fr) minmax(0, 46fr);
@@ -832,28 +747,6 @@
 }
 
 @media (max-width: 620px) {
-  .header {
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .assistCluster {
-    align-self: flex-end;
-    min-height: 48px;
-  }
-
-  .assistDog {
-    width: 48px;
-    height: 48px;
-    flex-basis: 48px;
-  }
-
-  .chatBubble {
-    max-width: 132px;
-    white-space: normal;
-    text-align: left;
-  }
-
   .partySummary,
   .compactGrid,
   .termGrid,
@@ -918,21 +811,6 @@
 }
 
 @media (max-height: 740px) and (min-width: 901px) {
-  .header {
-    min-height: 58px;
-  }
-
-  .assistCluster,
-  .assistDog {
-    min-height: 58px;
-    height: 58px;
-  }
-
-  .assistDog {
-    width: 58px;
-    flex-basis: 58px;
-  }
-
   .editorSection {
     padding-block: 16px;
   }

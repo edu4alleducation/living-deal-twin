@@ -125,6 +125,8 @@
   align-items: center;
 }
 
+.timelineHeader[data-tools-only] { justify-content: flex-end; }
+
 .timelineTools {
   display: flex;
   align-items: center;

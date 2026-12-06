@@ -996,8 +996,8 @@ export function TwinDeliveryStage({
     };
     return <div className={styles.confirmedView}>
       <section className={styles.timelineCard} aria-labelledby={`${formId}-timeline-heading`}>
-        <header className={styles.timelineHeader}>
-          <h2 id={`${formId}-timeline-heading`}>交付进度</h2>
+        <header className={styles.timelineHeader} data-tools-only={inDrawer || undefined}>
+          <h2 id={`${formId}-timeline-heading`} className={inDrawer ? "sr-only" : undefined}>交付进度</h2>
           <div className={styles.timelineTools}>
             <button type="button" className={styles.headerTool} disabled={!schedule} onClick={() => { setCalendarMode("day"); setCalendarOpen(true); }}><Icon name="calendar" size={13} />当天安排</button>
             <button type="button" className={styles.headerTool} onClick={() => setRecordsOpen(true)}><Icon name="clock" size={13} />交付记录</button>
@@ -1071,10 +1071,6 @@ export function TwinDeliveryStage({
       {previewAssignment && !planSave.pending && <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy}
         onClick={confirmPlan}>确认交付安排</Button>}
   </>;
-
-  const planningHeader = <header className={styles.header}>
-    <div><h2>交付安排</h2><p>确认安排，跟进验收、发运与到货。</p></div>
-  </header>;
 
   const actualForm = actualModal && <form className={styles.modalForm} onSubmit={event => void submitActual(event)} noValidate>
         <InputField label="实际时间" required error={actualFieldErrors.date || actualError} errorId={`${actualFieldId}-date-error`}>
@@ -1221,7 +1217,6 @@ export function TwinDeliveryStage({
   </section>;
 
   const screen = <div className={styles.preview} data-drawer={Boolean(inDrawer) || undefined}>
-    {!inDrawer && planningHeader}
     {renderReleaseSwitch()}
     {scheduleError && !schedule && !showPlanning ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
     {!inDrawer && showPlanning && data?.record.order && <div className={styles.timelineTools}>
@@ -1275,13 +1270,9 @@ export function TwinDeliveryStage({
     inspection: "验收清单",
     dispatch: "发运单据",
   };
-  const viewHeading = completed ? undefined : actualModal ? `记录${milestoneTitle(actualModal)}结果` : showPlanning ? "交付安排" : undefined;
   return <section aria-label="交付工作区">
-      {viewHeading && <header className={styles.header}>
-        <div><h2>{viewHeading}</h2>
-          {actualModal ? <p>请核对实际时间与结果，再保存本次记录。</p>
-            : previewAssignment ? <p>请核对验收、发运及预计到货时间。</p> : null}
-        </div>
+      {actualModal && deliveryTab === "overview" && <header className={styles.header}>
+        <h2>记录{milestoneTitle(actualModal)}结果</h2>
       </header>}
       {hasDeliveryTabs ? <>
         <div className={styles.deliveryTabs} role="tablist" aria-label="交付视图">

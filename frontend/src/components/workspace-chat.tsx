@@ -844,7 +844,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       {dealId && onViewDeal && !pinnedDetails && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
     </div>}
     {home && empty && welcome}
-    {order && <div className={styles.orderAcceptance}>
+    {order && !pinnedDetails && <div className={styles.orderAcceptance}>
       <span>{order.accepted_on ? `买方接受 · ${order.accepted_on}`
         : `已登记买方接受 · ${buyerRecordedTime.format(new Date(order.at))}（北京时间）`}</span>
       {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">查看采购确认</a>}

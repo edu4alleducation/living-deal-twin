@@ -6,7 +6,6 @@ import { GuidedDealReply } from "./guided-deal-reply";
 
 import { Dropdown } from "./dropdown";
 import { Button, Icon } from "./ui";
-import { TwinDog } from "./twin-dog";
 import { QuoteFreightEditor } from "./quote-freight-editor";
 import handoverStyles from "./twin-stage-handover.module.css";
 import styles from "./twin-stage-quote-preview.module.css";
@@ -36,7 +35,6 @@ export type TwinQuoteStageProps = {
   canEdit: boolean;
   onChanged: (data: Delivery) => void;
   onProceed: () => void;
-  onAskAgent: () => void;
   guided?: boolean;
   onShowReply?: () => void;
   chatPreview?: { revision: number; language: string };
@@ -304,7 +302,7 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
   </section>;
 }
 
-export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, guided, onShowReply, chatPreview, onPreviewGenerated }: TwinQuoteStageProps) {
+export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, guided, onShowReply, chatPreview, onPreviewGenerated }: TwinQuoteStageProps) {
   const inputId = useId();
   const { session } = useSession();
   const [localData, setLocalData] = useState<Delivery | null>(null);
@@ -716,14 +714,6 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   const Section = guided ? "details" : "section";
   const Heading = guided ? "summary" : "header";
   const screen = <section className={styles.preview} data-chat={Boolean(guided) || undefined} aria-label="我方报价">
-    {!guided && <header className={styles.header}>
-      <div className={styles.headerCopy}><h2>我方报价</h2>{editing && canReviseQuote && <p>核对价格和条款，预览 PDF 后批准报价。</p>}</div>
-      <div className={styles.assistCluster}>
-        <span className={styles.assistDog}><TwinDog onOpenChat={onAskAgent} /></span>
-        <button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="message" size={14} />让知球协助</button>
-      </div>
-    </header>}
-
     {editing && canReviseQuote ? <>
       <div className={styles.layout}>
         {!reviewing && <section className={styles.editorPanel} aria-label="报价编辑器">

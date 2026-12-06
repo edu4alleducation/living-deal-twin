@@ -95,7 +95,7 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
 
   if (!data || (!deal && stage !== "delivery")) return error ? <p role="alert">{error} <Button type="button" onClick={() => setReadAttempt(value => value + 1)}>重试</Button></p> : null;
   if (data.phase === "rejected") return null;
-  const panelContext = deal && { deal, guided: true, onAskAgent: () => {}, onChanged: changed, onShowReply };
+  const panelContext = deal && { deal, guided: true, onChanged: changed, onShowReply };
   const navigate = (target?: ChatWorkflowStage) => setRequestedStage(target);
   const complete = data.phase === "completed";
   const plan = data.record.releases?.find(release => release.number === releaseNumber) ?? data.record.releases?.[0] ?? data.record;

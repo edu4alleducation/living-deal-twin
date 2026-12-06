@@ -6,7 +6,6 @@ import { GuidedDealReply } from "./guided-deal-reply";
 
 import { Button, Icon } from "./ui";
 import { useSession } from "./app-shell";
-import { TwinDog } from "./twin-dog";
 import handoverStyles from "./twin-stage-handover.module.css";
 import styles from "./twin-stage-buyer-preview.module.css";
 import type { components } from "@/lib/generated/api";
@@ -26,7 +25,6 @@ export type TwinBuyerStageProps = {
   canEdit: boolean;
   onChanged: (data: Delivery) => void;
   onProceed: () => void;
-  onAskAgent: () => void;
   quotation?: QuotationReference | null;
   guided?: boolean;
   onShowReply?: () => void;
@@ -336,7 +334,7 @@ function DocumentPicker({
   </fieldset>;
 }
 
-function ConfirmationSummary({ record, quotation, onEdit, canEdit }: { record: BuyerConfirmationRecord; quotation: QuotationReference | null; onEdit: () => void; canEdit: boolean }) {
+function ConfirmationSummary({ dealId, record, quotation, onEdit, canEdit }: { dealId: string; record: BuyerConfirmationRecord; quotation: QuotationReference | null; onEdit: () => void; canEdit: boolean }) {
   return <section className={styles.formCard} aria-labelledby="buyer-stage-summary-heading">
     <header className={styles.summaryHeader}>
       <div><span className={styles.confirmedMark}><Icon name="check" size={14} />已记录买方接受</span><h3 id="buyer-stage-summary-heading">接受摘要</h3></div>
@@ -344,14 +342,16 @@ function ConfirmationSummary({ record, quotation, onEdit, canEdit }: { record: B
     </header>
     <div className={styles.cardBody}><dl className={styles.summaryFacts}>
       <div><dt>买方确认日期</dt><dd>{formatCompactDate(record.date)}</dd></div>
-      <div><dt>接受确认文件</dt><dd>{record.confirmationDocument?.name ?? "未附加"}</dd></div>
+      <div><dt>接受确认文件</dt><dd>{record.confirmationDocument
+        ? <a className="underline underline-offset-2" href={documentHref(dealId, record.confirmationDocument.id)} target="_blank" rel="noreferrer">{record.confirmationDocument.name}</a>
+        : "未附加"}</dd></div>
       <div><dt>报价引用</dt><dd>{quotation?.reference ?? ""}</dd></div>
       <div><dt>记录时间</dt><dd>{record.recordedAt}</dd></div>
     </dl></div>
   </section>;
 }
 
-export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, quotation, guided, onShowReply, incomingProof }: TwinBuyerStageProps) {
+export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quotation, guided, onShowReply, incomingProof }: TwinBuyerStageProps) {
   const formId = useId();
   const { session } = useSession();
   const revisionRef = useRef(data.revision);
@@ -626,7 +626,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
     <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
     {confirmationDocument?.acceptedOn === null && !date ? <p className={styles.documentHint} role="status">未能读取买方签署日期，可手动填写。</p> : null}
   </>;
-  const summary = <ConfirmationSummary record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} canEdit={false} onEdit={() => undefined} />;
+  const summary = <ConfirmationSummary dealId={deal.id} record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} canEdit={false} onEdit={() => undefined} />;
   if (guided) return <section className={styles.preview} data-chat aria-label="买方确认">
     <form id={`${formId}-form`} className={styles.guidedForm} onSubmit={event => void handleSubmit(event)}>
       <GuidedDealReply title={showSummary ? "买方已确认" : returnedProof ? "文件已退回，请上传更正件" : "请上传买方签署的文件"}
@@ -660,10 +660,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
     </form>
   </section>;
   return <section className={styles.preview} aria-labelledby={`${formId}-title`}>
-    <header className={styles.header}>
-      <div className={styles.headerCopy}><h2 id={`${formId}-title`}>买方确认</h2><p>记录接受日期与文件，确认后进入交付。</p></div>
-      <div className={styles.assistCluster}><TwinDog onOpenChat={onAskAgent} /><button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="spark" size={15} />让知球协助填写</button></div>
-    </header>
+    <h2 id={`${formId}-title`} className="sr-only">买方确认</h2>
     <form id={`${formId}-form`} className={styles.confirmationForm} onSubmit={event => void handleSubmit(event)}>
       <div className={styles.layout}>
         {showSummary ? summary : <section className={styles.formCard} aria-labelledby={`${formId}-form-heading`}>
