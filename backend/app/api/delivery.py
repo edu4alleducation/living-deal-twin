@@ -820,7 +820,7 @@ def delivery_schedule(
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
 ) -> delivery.SharedSchedule:
-    workspace = db.get(Workspace, identity.workspace_id)
+    workspace = delivery.load_schedule_workspace(db, identity.workspace_id)
     if workspace is None:
         raise APIError(404, "not_found", "工作区不存在。")
     return delivery.schedule(db, workspace)

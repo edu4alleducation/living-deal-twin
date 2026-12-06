@@ -272,7 +272,11 @@ def knowledge(
         .exists()
     )
     candidate_rows = db.execute(
-        select(Company, Workspace.setup, demo_product_exists.label("has_demo_product"))
+        select(
+            Company,
+            Workspace.setup["profile"].label("workspace_profile"),
+            demo_product_exists.label("has_demo_product"),
+        )
         .join(Workspace, Workspace.id == Company.workspace_id)
         .where(
             Company.workspace_id == identity.workspace_id,
@@ -280,7 +284,7 @@ def knowledge(
         )
     ).all()
     demo_profiles = [
-        company for company, _setup, has_demo_product in candidate_rows if has_demo_product
+        company for company, _profile, has_demo_product in candidate_rows if has_demo_product
     ]
     manufacturer = (
         demo_profiles[0]
@@ -288,7 +292,7 @@ def knowledge(
         else next(
             (
                 company
-                for company, _setup, _has_demo_product in candidate_rows
+                for company, _profile, _has_demo_product in candidate_rows
                 if company.is_our_company
             ),
             None,
@@ -296,10 +300,10 @@ def knowledge(
     )
     if manufacturer is None:
         return KnowledgeView(manufacturer=None, products=[], setup_required=True)
-    workspace_setup = next(
+    workspace_profile = next(
         (
-            setup
-            for company, setup, _has_demo_product in candidate_rows
+            profile
+            for company, profile, _has_demo_product in candidate_rows
             if company.id == manufacturer.id
         ),
         None,
@@ -349,9 +353,7 @@ def knowledge(
             legal_name=manufacturer.legal_name,
             jurisdiction=manufacturer.jurisdiction,
             description=manufacturer.description,
-            profile_details=(workspace_setup or {}).get("profile", {})
-            if manufacturer.is_our_company
-            else {},
+            profile_details=(workspace_profile or {}) if manufacturer.is_our_company else {},
         ),
         products=products,
         document_count=document_total,

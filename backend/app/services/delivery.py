@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import islice
-from typing import Annotated, Literal
+from typing import Any, Annotated, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import AwareDatetime, Field, HttpUrl, StringConstraints, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
@@ -38,6 +39,17 @@ Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 WallTime = Annotated[str, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 WORKING_HOURS_KEY = "inspection_working_hours"
 UNAVAILABLE_DAYS_KEY = "inspection_unavailable_days"
+
+
+@dataclass(frozen=True)
+class ScheduleWorkspace:
+    """Workspace fields needed to build a delivery schedule."""
+
+    id: UUID
+    test_slots: list[dict[str, Any]] | None
+    working_hours: dict[str, Any] | None
+    unavailable_days: list[str] | None
+    working_hours_configured: bool
 
 
 class TestSlot(StrictModel):
@@ -98,15 +110,49 @@ def default_working_hours() -> WorkingHours:
     return WorkingHours(timezone="Asia/Shanghai", weekdays=[0, 1, 2, 3, 4], starts_at="09:00", ends_at="19:00")
 
 
-def working_hours_for(workspace: Workspace) -> WorkingHours:
-    config = (getattr(workspace, "setup", None) or {}).get(WORKING_HOURS_KEY)
+def load_schedule_workspace(db: Session, workspace_id: UUID) -> ScheduleWorkspace | None:
+    working_hours_configured = (
+        func.json_type(Workspace.setup, f"$.{WORKING_HOURS_KEY}").is_not(None)
+        if db.get_bind().dialect.name == "sqlite"
+        else Workspace.setup[WORKING_HOURS_KEY].is_not(None)
+    )
+    row = db.execute(
+        select(
+            Workspace.id.label("workspace_id"),
+            Workspace.test_slots,
+            Workspace.setup[WORKING_HOURS_KEY].label("working_hours"),
+            Workspace.setup[UNAVAILABLE_DAYS_KEY].label("unavailable_days"),
+            working_hours_configured.label("working_hours_configured"),
+        ).where(Workspace.id == workspace_id)
+    ).mappings().one_or_none()
+    if row is None:
+        return None
+    return ScheduleWorkspace(
+        id=row["workspace_id"],
+        test_slots=row["test_slots"],
+        working_hours=row["working_hours"],
+        unavailable_days=row["unavailable_days"] or [],
+        working_hours_configured=bool(row["working_hours_configured"]),
+    )
+
+
+def working_hours_for(workspace: Workspace | ScheduleWorkspace) -> WorkingHours:
+    config = (
+        workspace.working_hours
+        if isinstance(workspace, ScheduleWorkspace)
+        else (getattr(workspace, "setup", None) or {}).get(WORKING_HOURS_KEY)
+    )
     return WorkingHours.model_validate(config) if config is not None else default_working_hours()
 
 
-def unavailable_days_for(workspace: Workspace) -> set[date]:
+def unavailable_days_for(workspace: Workspace | ScheduleWorkspace) -> set[date]:
     return {
         date.fromisoformat(day)
-        for day in (getattr(workspace, "setup", None) or {}).get(UNAVAILABLE_DAYS_KEY, [])
+        for day in (
+            workspace.unavailable_days
+            if isinstance(workspace, ScheduleWorkspace)
+            else (getattr(workspace, "setup", None) or {}).get(UNAVAILABLE_DAYS_KEY, [])
+        )
     }
 
 
@@ -1819,12 +1865,23 @@ def _automatic_windows(
             yield TestSlot(label="共享验收台", start=start, end=start + duration)
 
 
-def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, DeliveryRecord] | None = None) -> SharedSchedule:
+def schedule(
+    db: Session,
+    workspace: Workspace | ScheduleWorkspace,
+    *,
+    override: tuple[UUID, DeliveryRecord] | None = None,
+    include_recovery: bool = True,
+) -> SharedSchedule:
     slots = BenchCalendar(slots=workspace.test_slots or []).slots
     hours = working_hours_for(workspace)
     gap = timedelta(minutes=hours.gap_minutes)
     unavailable = unavailable_days_for(workspace)
     zone = ZoneInfo(hours.timezone)
+    working_hours_configured = (
+        workspace.working_hours_configured
+        if isinstance(workspace, ScheduleWorkspace)
+        else WORKING_HOURS_KEY in (getattr(workspace, "setup", None) or {})
+    )
     now = utc_now()
     available = [
         slot for slot in slots
@@ -1909,6 +1966,12 @@ def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, Deliver
             order.assignment = candidate(order, slot, hours=hours)
             if order.assignment:
                 occupied.append((slot, order))
+    if not include_recovery:
+        return SharedSchedule(
+            slots=slots, orders=orders, working_hours=hours, available_slots=available,
+            unavailable_days=sorted(unavailable),
+            working_hours_configured=working_hours_configured,
+        )
     for order in orders:
         previous = order.assignment.slot if order.assignment else fixed_slots.get(order.key)
         if not previous:
@@ -1972,5 +2035,5 @@ def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, Deliver
     return SharedSchedule(
         slots=slots, orders=orders, working_hours=hours, available_slots=available,
         unavailable_days=sorted(unavailable),
-        working_hours_configured=WORKING_HOURS_KEY in (getattr(workspace, "setup", None) or {}),
+        working_hours_configured=working_hours_configured,
     )

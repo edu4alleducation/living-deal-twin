@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import DealListStage
-from app.db.models import Action, Deal, Evidence, Finding, Opportunity, Requirement, Workspace
+from app.db.models import Action, Deal, Evidence, Finding, Opportunity, Requirement
 from app.db.workflows import EvidenceDocument
 from app.services import delivery
 
@@ -87,9 +87,9 @@ def list_states(db: Session, workspace_id: UUID, deals: list[Deal]) -> dict[UUID
         and deal.lifecycle_state == "active"
         for deal in deals
     ):
-        workspace = db.get(Workspace, workspace_id)
+        workspace = delivery.load_schedule_workspace(db, workspace_id)
         if workspace:
-            for order in delivery.schedule(db, workspace).orders:
+            for order in delivery.schedule(db, workspace, include_recovery=False).orders:
                 previous = orders.get(order.deal_id)
                 if previous is None or (_delivery_issue(order) and not _delivery_issue(previous)):
                     orders[order.deal_id] = order

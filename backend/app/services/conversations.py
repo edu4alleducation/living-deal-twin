@@ -35,6 +35,25 @@ def lock_workspace(db: Session, workspace_id: UUID) -> Workspace:
 def open_conversation(
     db: Session, actor: Identity, deal_id: UUID | None = None, *, restart: bool = False
 ) -> Conversation:
+    if not restart:
+        # Existing conversations are read far more often than they are created.
+        # The workspace scope on this lookup authorizes the read without loading
+        # the workspace setup payload; misses retain the locked path below.
+        row = db.scalar(
+            select(Conversation).where(
+                Conversation.workspace_id == actor.workspace_id,
+                Conversation.deal_id == deal_id,
+                Conversation.owner_id == (None if deal_id else actor.user_id),
+                Conversation.archived_at.is_(None),
+            )
+        )
+        if row is not None:
+            if deal_id:
+                _get_deal(db, actor, deal_id)
+            return row
+
+    # Creation and restart retain the workspace lock and the post-lock
+    # recheck, which serializes misses against the partial unique constraints.
     lock_workspace(db, actor.workspace_id)
     if deal_id:
         _get_deal(db, actor, deal_id)
