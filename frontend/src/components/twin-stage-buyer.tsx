@@ -229,10 +229,10 @@ function QuoteCard({ quotation }: { quotation: QuotationReference | null }) {
           </tr>)}</tbody>
           <tfoot>
             {quotation.freightCharge !== null && <>
-              <tr><th scope="row" colSpan={3}>货品小计</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.equipmentSubtotal}</td></tr>
-              <tr><th scope="row" colSpan={3}>运费</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.freightCharge}</td></tr>
+              <tr><th scope="row" colSpan={2}>货品小计</th><td className={styles.quoteCellAmount} colSpan={2}>{quotation.currency} {quotation.equipmentSubtotal}</td></tr>
+              <tr><th scope="row" colSpan={2}>运费</th><td className={styles.quoteCellAmount} colSpan={2}>{quotation.currency} {quotation.freightCharge}</td></tr>
             </>}
-            <tr><th scope="row" colSpan={3}>未税合计</th><td className={styles.quoteCellAmount}><strong>{quotation.currency} {quotation.total}</strong></td></tr>
+            <tr><th scope="row" colSpan={2}>未税合计</th><td className={styles.quoteCellAmount} colSpan={2}><strong>{quotation.currency} {quotation.total}</strong></td></tr>
           </tfoot>
         </table>
       </section>
@@ -332,11 +332,10 @@ function DocumentPicker({
   </fieldset>;
 }
 
-function ConfirmationSummary({ dealId, record, quotation, onEdit, canEdit }: { dealId: string; record: BuyerConfirmationRecord; quotation: QuotationReference | null; onEdit: () => void; canEdit: boolean }) {
+function ConfirmationSummary({ dealId, record, quotation }: { dealId: string; record: BuyerConfirmationRecord; quotation: QuotationReference | null }) {
   return <section className={styles.formCard} aria-labelledby="buyer-stage-summary-heading">
     <header className={styles.summaryHeader}>
       <div><span className={styles.confirmedMark}><Icon name="check" size={14} />已记录买方接受</span><h3 id="buyer-stage-summary-heading">接受摘要</h3></div>
-      <Button type="button" tone="quiet" className={styles.editAction} disabled={!canEdit} onClick={onEdit}><Icon name="edit" size={14} />编辑</Button>
     </header>
     <div className={styles.cardBody}><dl className={styles.summaryFacts}>
       <div><dt>买方确认日期</dt><dd>{formatCompactDate(record.date)}</dd></div>
@@ -624,7 +623,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
     <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
     {confirmationDocument?.acceptedOn === null && !date ? <p className={styles.documentHint} role="status">未能读取买方签署日期，可手动填写。</p> : null}
   </>;
-  const summary = <ConfirmationSummary dealId={deal.id} record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} canEdit={false} onEdit={() => undefined} />;
+  const summary = <ConfirmationSummary dealId={deal.id} record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} />;
   if (guided) return <section className={styles.preview} data-chat aria-label="买方确认">
     <form id={`${formId}-form`} className={styles.guidedForm} onSubmit={event => void handleSubmit(event)}>
       <GuidedDealReply title={showSummary ? "买方已确认" : returnedProof ? "文件已退回，请上传更正件" : "请上传买方签署的文件"}
@@ -667,7 +666,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
         </section>}
         <QuoteCard quotation={displayedQuotation} />
       </div>
-      {actions}
+      {!showSummary && actions}
     </form>
   </section>;
 }

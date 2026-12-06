@@ -36,6 +36,7 @@
 
 .layout[data-confirmed] {
   grid-template-columns: minmax(12rem, .75fr) minmax(0, 2fr);
+  margin-inline: 5px;
 }
 
 .formCard,
@@ -362,23 +363,20 @@
   gap: 9px;
 }
 
-.secondaryAction:global(.product-button),
-.editAction:global(.product-button) {
+.secondaryAction:global(.product-button) {
   min-height: 35px;
   border-radius: 7px;
   font-size: 13px;
 }
 
-.secondaryAction:global(.product-button),
-.editAction:global(.product-button) {
+.secondaryAction:global(.product-button) {
   border-color: rgba(255, 255, 255, .18);
   background: rgba(255, 255, 255, .045);
   color: #b5cbe0;
   box-shadow: inset 0 1px rgba(255, 255, 255, .04);
 }
 
-.secondaryAction:global(.product-button):hover:not(:disabled),
-.editAction:global(.product-button):hover:not(:disabled) {
+.secondaryAction:global(.product-button):hover:not(:disabled) {
   filter: none;
   border-color: #82b4d9;
   background: rgba(86, 151, 198, .2);
@@ -452,7 +450,7 @@
 }
 
 .quoteMeta dt {
-  flex: 0 0 48px;
+  flex: 0 0 4em;
 }
 
 .quoteMeta dt,
@@ -731,12 +729,6 @@
 
 .summaryHeader h3 {
   margin-top: 5px;
-}
-
-.editAction:global(.product-button) {
-  min-height: 31px;
-  padding: 4px 10px;
-  font-size: .8125rem;
 }
 
 .summaryFacts {
