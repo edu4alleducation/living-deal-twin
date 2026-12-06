@@ -904,6 +904,10 @@ function weekOf(date: string) {
   return day.toISOString().slice(0, 10);
 }
 
+function datesForWeek(monday: string) {
+  return Array.from({ length: 7 }, (_, offset) => new Date(`${shiftDay(monday, offset)}T00:00:00Z`));
+}
+
 function ArrivalImpact({ plan, dueAt, compact = false }: { plan: Schemas["Assignment"]; dueAt?: string; compact?: boolean }) {
   const earlyMs = dueAt ? Date.parse(dueAt) - Date.parse(plan.freight.arrival) : 0;
   const earlyMinutes = Math.floor(earlyMs / (hourMs / 60));
@@ -939,6 +943,10 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
 }) {
   const { session } = useSession();
   const [view, setView] = useState<RecoveryView | null>(null);
+  const [calendarPage, setCalendarPage] = useState<{ anchor: string; week: string; highlightedDay?: string }>();
+  const [showVideoConfirmations, setShowVideoConfirmations] = useState(false);
+  const calendarScroll = useRef<HTMLDivElement>(null);
+  const videoChecks = useRef<HTMLDivElement>(null);
   const [targetStarts, setTargetStarts] = useState({ onsite: "", local: "" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -1017,16 +1025,49 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
   const previous = lastChange?.previous.start;
   const today = benchDay.format(new Date());
   const visibleSlots = calendarWindows(schedule, windows.map(window => window.slot));
-  const days = new Set(visibleSlots.map(slot => benchDay.format(new Date(slot.start))));
+  const slotDays = [...new Set(visibleSlots.map(slot => benchDay.format(new Date(slot.start))))].sort();
+  const days = new Set(slotDays);
   if (previous) days.add(benchDay.format(new Date(previous)));
   const weeks = [...new Set([...days].map(weekOf))].sort();
+  const anchorStart = preview?.slot.start ?? currentSlot?.start;
+  const anchorDay = anchorStart ? benchDay.format(new Date(anchorStart)) : slotDays[0] ?? today;
+  const page = calendarPage?.anchor === anchorDay ? calendarPage : undefined;
+  const displayedWeek = page?.week ?? weekOf(anchorDay);
+  const endOfWeek = shiftDay(displayedWeek, 6);
+  const nextScheduledDay = slotDays.find(day => day > endOfWeek);
+  const videoStarted = Boolean(disruption?.buyer || disruption?.qa || disruption?.qa_time
+    || disruption?.qa_video || disruption?.qa_blocked?.time || disruption?.qa_blocked?.video);
+  const videoConfirmationsOpen = !compact || showVideoConfirmations || videoStarted;
+
+  useEffect(() => {
+    const scroller = calendarScroll.current;
+    if (!scroller) return;
+    const highlighted = scroller.querySelector<HTMLElement>('[data-highlighted="true"]');
+    if (!highlighted) {
+      scroller.scrollLeft = 0;
+      return;
+    }
+    const bounds = scroller.getBoundingClientRect();
+    const day = highlighted.getBoundingClientRect();
+    if (day.left < bounds.left) scroller.scrollLeft += day.left - bounds.left;
+    if (day.right > bounds.right) scroller.scrollLeft += day.right - bounds.right;
+  }, [displayedWeek, page?.highlightedDay]);
+
+  useEffect(() => {
+    if (showVideoConfirmations) videoChecks.current?.focus();
+  }, [showVideoConfirmations]);
+
+  function showWeek(week: string, highlightedDay?: string) {
+    setCalendarPage({ anchor: anchorDay, week, highlightedDay });
+  }
 
   function renderCalendarDay(date: Date) {
     const day = date.toISOString().slice(0, 10);
     const slots = visibleSlots.filter(slot => benchDay.format(new Date(slot.start)) === day);
     const oldDay = previous && benchDay.format(new Date(previous)) === day;
     const oldSlotRepresented = previous && slots.some(slot => Date.parse(slot.start) === Date.parse(previous));
-    return <section key={day} className={`${compact ? styles.recoveryDay : "border-r border-teal-200/15 last:border-r-0"} ${styles.sharedCalendarDay} ${day === today ? styles.sharedCalendarToday : ""} min-w-0`} aria-label={dayName.format(date)}>
+    return <section key={day} className={`${compact ? styles.recoveryDay : "border-r border-teal-200/15 last:border-r-0"} ${styles.sharedCalendarDay} ${day === today ? styles.sharedCalendarToday : ""} min-w-0`} aria-label={dayName.format(date)}
+      data-highlighted={compact && page?.highlightedDay === day || undefined}>
       <h3 className="border-b border-teal-200/20 bg-teal-200/[.04] px-1 py-2 text-center text-xs font-semibold text-white sm:text-sm">{dayName.format(date)}</h3>
       <div className="space-y-2 break-words p-1 sm:p-2">
         {slots.map(slot => {
@@ -1038,7 +1079,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           const released = previous && Date.parse(previous) === Date.parse(slot.start);
           const time = benchTime.format(new Date(slot.start));
           const proposalLabel = activeView === "video" ? "拟视频验收 · 待确认" :
-            activeView === "local" ? "拟委托现场代表 · 待核实" : "拟改期";
+            activeView === "local" ? compact ? "拟验收 · 待确认" : "拟委托现场代表 · 待核实" : "拟改期";
           const marker = proposed ? <p className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${preview.lateness_seconds
             ? "border-amber-200/55 bg-amber-300/15 text-amber-100" : "border-emerald-200/55 bg-emerald-300/15 text-emerald-100"}`}>
             {time} · {proposalLabel}
@@ -1189,15 +1230,17 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
               }))} />
           </label>}
           {activeView === "onsite" && canWrite ? <Button disabled={busy || !preview} onClick={() => void recordDecision("reschedule")}>
-            双方已同意，确认改期
+            {compact ? "确认改期方案" : "双方已同意，确认改期"}
           </Button> : null}
         </div> : null}
-        {activeView === "local" && <p className="text-xs text-amber-200">
-          仅供比较。请先取得买方授权并确认代表能到场。到货时间按代表如期完成验收估算。
-        </p>}
+        {activeView === "onsite" && compact && preview && <p className="text-xs text-slate-300">买方与我方质检同意新时段后，再确认改期。</p>}
+        {activeView === "local" && <p className="text-xs text-amber-200">仅供比较 · 待买方授权及代表确认档期</p>}
         {compact && (activeView === "video" ? videoSource : activeView === "local" ? localSource : undefined) &&
           <ZhihuRecoverySources leads={activeView === "video" ? (videoSource ? [videoSource] : []) : (localSource ? [localSource] : [])} />}
-        {activeView === "video" && awaitingReplacement ? <div className={compact ? styles.recoveryChecks : "flex flex-wrap items-center gap-2 text-sm"}>
+        {activeView === "video" && awaitingReplacement && !videoConfirmationsOpen && canWrite &&
+          <Button type="button" onClick={() => setShowVideoConfirmations(true)}>选择视频验收</Button>}
+        {activeView === "video" && awaitingReplacement && videoConfirmationsOpen ? <div ref={videoChecks} tabIndex={compact ? -1 : undefined}
+          className={compact ? styles.recoveryChecks : "flex flex-wrap items-center gap-2 text-sm"}>
             {([
               ["buyer", disruption.buyer, "买方已同意", "记录买方同意", "待买方同意", null, null],
               ["qa_time", disruption.qa_time ?? disruption.qa, "质检档期已确认", "确认时间", "质检档期待确认", "time", "时间无法配合"],
@@ -1218,7 +1261,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
               </div>;
             })}
         </div> : null}
-        {activeView === "video" && canWrite && (compact ? <details className={styles.recoveryExceptions}>
+        {activeView === "video" && canWrite && videoConfirmationsOpen && (compact ? <details className={styles.recoveryExceptions}>
           <summary>无法按此方案验收</summary>
           <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_video")}>记录买方拒绝视频验收</Button>
           {!(disruption.qa_time ?? disruption.qa ?? disruption.qa_blocked?.time) &&
@@ -1232,17 +1275,22 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     </div> : null}
     {notice ? <p className="mb-3 text-sm text-emerald-200" role="status">{notice}</p> : null}
     {error ? <p className="mb-3 text-sm text-rose-200" role="alert">{error}</p> : null}
-    {compact && <h3 className={styles.recoveryCalendarTitle}>验收日历 <small>显示有时段的日期</small></h3>}
-    {!weeks.length ? <p className="text-sm text-slate-300">暂无可用验收时段。</p> : null}
-    {compact ? <div className={styles.recoveryCalendarGrid} aria-label="验收时段">
-      {[...days].sort().map(day => renderCalendarDay(new Date(`${day}T00:00:00Z`)))}
-    </div> : weeks.map(week => {
-      const monday = new Date(`${week}T00:00:00Z`);
-      const weekDates = Array.from({ length: 7 }, (_, index) => {
-        const date = new Date(monday);
-        date.setUTCDate(date.getUTCDate() + index);
-        return date;
-      });
+    {compact ? <section className={styles.recoveryCalendar} aria-label="验收日历">
+      <div className={styles.recoveryCalendarHeader}>
+        <h3>验收日历</h3>
+        <div className={styles.recoveryCalendarControls} aria-label="按周查看" role="group">
+          <button type="button" aria-label="上一周" onClick={() => showWeek(shiftDay(displayedWeek, -7))}><Icon name="chevron" size={16} /></button>
+          <span className={styles.weekRange} aria-live="polite">{displayedWeek} 至 {endOfWeek.slice(5)}</span>
+          <button type="button" aria-label="下一周" onClick={() => showWeek(shiftDay(displayedWeek, 7))}><Icon name="chevron" size={16} /></button>
+        </div>
+        <Button type="button" tone="quiet" disabled={!nextScheduledDay}
+          onClick={() => { if (nextScheduledDay) showWeek(weekOf(nextScheduledDay), nextScheduledDay); }}>跳到下个有排程的日期</Button>
+      </div>
+      <div ref={calendarScroll} className={styles.recoveryCalendarScroll} tabIndex={0} role="group" aria-label="验收时段">
+        <div className={styles.recoveryCalendarGrid}>{datesForWeek(displayedWeek).map(renderCalendarDay)}</div>
+      </div>
+    </section> : weeks.map(week => {
+      const weekDates = datesForWeek(week);
       const columns = weekDates.filter((date, index) => index < 5 || days.has(date.toISOString().slice(0, 10)));
       return <div key={week} className="mb-3 overflow-x-auto rounded-xl border border-teal-200/20 last:mb-0">
         <div className={`${styles.sharedCalendarGrid} grid`}

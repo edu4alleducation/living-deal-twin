@@ -1094,7 +1094,7 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   const header = drawer.getByRole("heading", { name: order.title, exact: true });
   const headerPosition = await header.boundingBox();
   const calendarDays = timeline.locator('[aria-label="验收时段"] section');
-  await expect(calendarDays).toHaveCount(2);
+  await expect(calendarDays).toHaveCount(7);
   const [firstDay, secondDay] = await Promise.all([calendarDays.nth(0).boundingBox(), calendarDays.nth(1).boundingBox()]);
   expect(firstDay!.y).toBe(secondDay!.y);
   expect(secondDay!.x).toBeGreaterThan(firstDay!.x);
@@ -1102,6 +1102,20 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   await page.mouse.wheel(0, 1200);
   await expect(calendarDays.last()).toBeInViewport();
   expect(await header.boundingBox()).toEqual(headerPosition);
+  await expect(calendarDays.first()).toHaveAttribute("aria-label", /周一/);
+  await expect(calendarDays.last()).toHaveAttribute("aria-label", /周日/);
+  const calendar = timeline.getByRole("region", { name: "验收日历" });
+  const initialMonday = await calendarDays.first().getAttribute("aria-label");
+  await calendar.getByRole("button", { name: "下一周" }).click();
+  await expect(calendar.getByLabel("无排程", { exact: true })).toHaveCount(7);
+  await calendar.getByRole("button", { name: "上一周" }).click();
+  await expect(calendarDays.first()).toHaveAttribute("aria-label", initialMonday!);
+  await calendar.getByRole("button", { name: "跳到下个有排程的日期" }).click();
+  const jumpedDay = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", weekday: "short", month: "2-digit", day: "2-digit",
+  }).format(new Date(later.start));
+  await expect(calendar.getByRole("region", { name: jumpedDay, exact: true })).toHaveAttribute("data-highlighted", "true");
+  await expect(calendar.getByRole("button", { name: "跳到下个有排程的日期" })).toBeDisabled();
   await expect(timeline.getByText("买方验收员无法按原定时间到场", { exact: true })).toBeVisible();
   await timeline.getByRole("button", { name: /^验收，/ }).click();
   await expect(timeline.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
@@ -1111,12 +1125,15 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   await expect(timeline.getByRole("heading", { name: "比较方案" })).toHaveCount(0);
   await timeline.getByRole("button", { name: "查看并选择方案" }).click();
   await timeline.getByRole("button", { name: "委托现场代表", exact: true }).click();
-  await expect(timeline.getByText("仅供比较。", { exact: false })).toBeVisible();
+  await expect(timeline.getByText("仅供比较 · 待买方授权及代表确认档期", { exact: true })).toBeVisible();
   await expect(timeline.getByText("预览验收时段", { exact: true })).toHaveCount(0);
   await timeline.getByRole("button", { name: /^视频验收/ }).click();
   await drawer.getByText("知乎调研建议", { exact: true }).click();
   const lead = drawer.getByRole("link", { name: /知乎.*工业设备视频见证/ });
   await expect(lead).toHaveAttribute("href", source);
+  await expect(drawer.getByRole("button", { name: "记录买方同意" })).toHaveCount(0);
+  await timeline.getByRole("button", { name: "选择视频验收", exact: true }).click();
+  expect(decided).toBe(false);
   await drawer.getByRole("button", { name: "记录买方同意" }).click();
   await expect(drawer.getByText("买方已同意", { exact: false }).first()).toBeVisible();
   await timeline.getByRole("button", { name: "收起方案" }).click();
