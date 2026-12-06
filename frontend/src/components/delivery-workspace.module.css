@@ -1148,7 +1148,7 @@
 .recoveryTabs button[aria-pressed="true"] { border-bottom-color: #80caff; color: #f1f8ff; }
 .recoveryTabs small { color: #a5dec2; }
 .recoveryTiming { display: flex; flex-wrap: wrap; gap: 10px 25px; }
-.recoveryTiming dt, .recoveryCalendarTitle small { color: #a7bdd1; font-size: .8rem; }
+.recoveryTiming dt { color: #a7bdd1; font-size: .8rem; }
 .recoveryTiming dd { margin: 3px 0 0; color: #ecf4ff; font-weight: 600; }
 .recoveryChecks { display: grid; border-top: 1px solid #35465a; }
 .recoveryChecks > p, .recoveryCheck { margin: 0; min-height: 42px; padding: 7px 0; border-bottom: 1px solid #35465a; }
@@ -1156,18 +1156,60 @@
 .recoveryCheck button { font-size: .8rem; padding: 4px 10px; min-height: 28px; }
 .recoveryExceptions summary { margin-bottom: 6px; color: #aaccdf; cursor: pointer; }
 .recoveryExceptions button { margin: 0 6px 6px 0; }
-.recoveryCalendarTitle { margin-bottom: 8px; font-weight: 600; }
-.recoveryCalendarTitle small { margin-inline-start: 5px; font-weight: 400; }
+.recoveryCalendarHeader,
+.recoveryCalendarControls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
+}
+
+.recoveryCalendarHeader {
+  margin-bottom: .65rem;
+}
+
+.recoveryCalendarHeader h3 {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+.recoveryCalendarControls button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid #40596f;
+  border-radius: .4rem;
+  color: #e8f2ff;
+  cursor: pointer;
+}
+
+.recoveryCalendarControls button:hover { background: #23394f; }
+.recoveryCalendarControls button:first-child svg { transform: rotate(180deg); }
+
+.weekRange {
+  color: #bdcee0;
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.recoveryCalendarScroll {
+  overflow-x: auto;
+  border: 1px solid #354d63;
+  border-radius: .65rem;
+  scrollbar-width: thin;
+}
 
 .recoveryCalendarGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
-  gap: .65rem;
-  align-items: start;
+  min-width: 49rem;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .recoveryDay {
-  overflow: hidden;
-  border: 1px solid #354d63;
-  border-radius: .65rem;
+  min-height: 6rem;
+  border-inline-end: 1px solid #354d63;
 }
+
+.recoveryDay:last-child { border-inline-end: 0; }
+.recoveryDay[data-highlighted] { background: #1d354b; }
