@@ -294,12 +294,17 @@ test("deal chat shows one stage action and dates the buyer acceptance", async ({
   await expect(page.getByText("买方接受 · 2026-11-20", { exact: true })).toBeVisible();
 });
 
-test("checklist entries open their matching Twin findings", async ({ page }) => {
+test("checklist entries reveal their exact Twin findings on the first click", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
   const route = `**/api/v1/deals/${dealId}`;
   const identity = "买方身份核实";
   const news = "知乎负面新闻 · 买方联系人";
+  const trade = "进口合规";
+  const clearance = "进口清关资料";
+  const exportCheck = "出口合规";
   const zhihuResult = "发现司法与监管线索，仍需核对。";
   const deal = await (await page.request.get(`/api/v1/deals/${dealId}`)).json();
   const findings = [
@@ -309,37 +314,59 @@ test("checklist entries open their matching Twin findings", async ({ page }) => 
     { ...deal.findings[0], id: "00000000-0000-4000-8000-000000000343",
       check_key: "people_adverse_news", kind: "people_adverse_news", requirement_id: null,
       status: "unresolved", explanation: zhihuResult, zhihu_search_evidence_id: deal.findings[0].id },
+    { ...deal.findings[0], id: "00000000-0000-4000-8000-000000000344",
+      check_key: "market_import", kind: "import", requirement_id: null,
+      status: "unresolved", explanation: "缺少本批货物的商品编码。" },
+    { ...deal.findings[0], id: "00000000-0000-4000-8000-000000000345",
+      check_key: "market_import_clearance", kind: "buyer_import_clearance", requirement_id: null,
+      status: "unresolved", explanation: "等买方确认本批货物使用的 EORI。" },
   ];
-  await page.route(route + "?**", request => request.fulfill({ json: { ...deal, findings } }));
+  const earlier = Array.from({ length: 16 }, (_, index) => ({
+    ...findings[0], id: `earlier-${index}`, check_key: `review-${index}`, explanation: `待核对记录 ${index}`,
+  }));
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}`,
+    request => request.fulfill({ json: { ...deal, findings: [...earlier, ...findings] } }));
   await page.route(route + "/delivery", request => request.fulfill({ json: {
-    revision: deal.revision, phase: "review", blockers: [identity], record: {},
+    revision: deal.revision, phase: "review", blockers: [identity, news, trade, clearance, exportCheck], record: {},
     packet: { items: [
       { label: identity, finding_id: findings[0].id, checklist_status: "pending" },
       { label: news, finding_id: findings[1].id, checklist_status: "pending" },
+      { label: trade, finding_id: findings[2].id, checklist_status: "pending" },
+      { label: clearance, finding_id: findings[3].id, checklist_status: "pending" },
     ] },
   } }));
   await page.route("**/api/v1/chat/conversations", request => request.fulfill({
     json: { id: chatId, deal_id: dealId, next_cursor: null, items: [{
       role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
       details: { sections: [
-        { label: "待处理", text: `• ${identity}\n• ${news}` },
+        { label: "待处理", text: `• ${identity}\n• ${news}\n• ${trade}\n• ${clearance}\n• ${exportCheck}` },
       ] },
     }] },
   }));
-  await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`,
-    request => request.fulfill({ json: { text: "请提供企业登记资料。" } }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`, request => {
+    const task = new URL(request.request().url()).searchParams.get("task");
+    return request.fulfill({ json: { text: task === news ? `${zhihuResult}\n请核对线索所指联系人。` : `请核对${task}。` } });
+  });
   await page.goto(`/?deal=${dealId}`);
   await page.getByRole("button", { name: news, exact: true }).click();
-  await page.getByRole("button", { name: "查看核验记录", exact: true }).click();
   const detail = page.getByRole("complementary", { name: "商机详情" });
   await expect(detail.getByRole("button", { name: /知乎负面新闻 · 买方联系人.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
   await expect(detail.getByText(zhihuResult, { exact: true })).toBeVisible();
-  await expect(detail.locator("[data-revealed-finding]")).toHaveCount(1);
+  await expect(detail.locator("[data-revealed-finding]")).toBeInViewport();
+  await expect.poll(() => detail.locator("[data-assessment-scroll]").evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect(page.getByRole("status").filter({ hasText: "请核对线索所指联系人。" })).toBeVisible();
   await page.getByRole("button", { name: identity, exact: true }).click();
-  await page.getByRole("button", { name: "查看核验记录", exact: true }).click();
   await expect(detail.getByRole("button", { name: /买方身份核实.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
+  await page.getByRole("button", { name: clearance, exact: true }).click();
+  const clearanceRow = detail.locator(`[data-finding-id="${findings[3].id}"]`);
+  await expect(clearanceRow).toHaveAttribute("data-expanded", "true");
+  await page.getByRole("button", { name: trade, exact: true }).click();
+  await expect(detail.locator(`[data-finding-id="${findings[2].id}"]`)).toHaveAttribute("data-expanded", "true");
+  await expect(clearanceRow).not.toHaveAttribute("data-expanded");
+  await page.getByRole("button", { name: exportCheck, exact: true }).click();
+  await expect(detail.locator('[data-finding-id="market_export"]')).toHaveAttribute("data-expanded", "true");
 });
 
 test("a newly settled chat upload reveals its finding beneath the orbs", async ({ page }) => {

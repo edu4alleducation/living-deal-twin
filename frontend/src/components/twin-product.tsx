@@ -116,7 +116,9 @@ function RequirementSource({ label, children }: { label: ReactNode; children: Re
 }
 
 export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
-  const [openId, setOpenId] = useState<string | null>(() => deal.findings.find(finding => finding.is_current && (finding.id === sectionProps.initialFinding || finding.check_key === sectionProps.initialFinding))?.requirement_id ?? null);
+  const [openId, setOpenId] = useState<string | null>(() =>
+    deal.requirements.find(requirement => requirement.id === sectionProps.initialFinding)?.id ??
+    deal.findings.find(finding => finding.is_current && (finding.id === sectionProps.initialFinding || finding.check_key === sectionProps.initialFinding))?.requirement_id ?? null);
   const history = deal.requirements.filter(item => ["rejected", "retired", "superseded"].includes(item.review_status) || item.applicability === "not_applicable");
   const requirements = deal.requirements.filter(item => !history.includes(item));
   const canReview = deal.status === "active" && sectionProps.capabilities.includes("fact_review") && deal.allowed_commands.includes("review");

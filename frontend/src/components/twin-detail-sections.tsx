@@ -207,6 +207,10 @@ function currentFinding(deal: DealDetail, target: string | undefined) {
 export function sectionForFinding(deal: DealDetail, target: string | undefined) {
   const finding = currentFinding(deal, target);
   if (finding) return findingPanel(deal, finding);
+  if (deal.requirements.some(item => item.id === target)) return "requirements";
+  if (target === "market_import" || target === "market_export") return "compliance";
+  if (target === "counterparty_identity" || target === "counterparty_screening" ||
+      target === "counterparty_person_screening") return "risks";
 }
 
 function isRequirementHistory(requirement: Requirement) {

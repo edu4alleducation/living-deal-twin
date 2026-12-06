@@ -683,7 +683,9 @@ def test_task_guidance_reads_current_evidence_requirements_without_sending_a_mes
         return result.json()["text"]
 
     assert all(term in guidance(task) for term in ("P100", "105 m³/h", "30 m", "实测"))
-    assert all(term in guidance("进口合规") for term in ("进口申报方", "商品编码", "书面"))
+    assert all(term in guidance("进口合规") for term in (
+        "尚未确认进口申报方", "P100", "进口申报方", "商品编码", "书面",
+    ))
     screening = guidance("OpenSanctions 筛查 · 买方联系人")
     assert all(term in screening for term in ("Example Person", "政治公众人物 PEP", "出生日期"))
     assert all(term in screening for term in ("尚未确认", "额外核验", "是否批准结束此项"))

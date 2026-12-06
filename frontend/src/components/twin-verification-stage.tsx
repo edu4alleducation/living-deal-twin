@@ -63,7 +63,7 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
   const activePanel: VerificationPanel = isVerificationPanel(selected) ? selected : "requirements";
   const focusedFinding = findingFocus && deal.findings.find(item =>
     item.is_current && (item.id === findingFocus.id || item.check_key === findingFocus.id));
-  const focusedId = activePanel === "requirements" ? focusedFinding?.requirement_id : focusedFinding?.id;
+  const focusedId = (activePanel === "requirements" ? focusedFinding?.requirement_id : focusedFinding?.id) ?? findingFocus?.id;
 
   useEffect(() => {
     if (!focusedId) return;
@@ -71,11 +71,12 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
     const row = list?.querySelector<HTMLElement>(`[data-requirement-id="${CSS.escape(focusedId)}"], [data-finding-id="${CSS.escape(focusedId)}"]`);
     if (!list || !row) return;
     const frame = requestAnimationFrame(() => {
-      list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 8;
+      list.scrollTo({ top: list.scrollTop + row.getBoundingClientRect().top - list.getBoundingClientRect().top - 8,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     });
     row.dataset.revealedFinding = "";
     return () => { cancelAnimationFrame(frame); delete row.dataset.revealedFinding; };
-  }, [activePanel, focusedId, findingFocus?.sequence]);
+  }, [activePanel, focusedId, findingFocus?.sequence, data?.revision]);
 
   const counts = useMemo(() => {
     const result = getTwinOverviewCounts(deal, data?.packet, data?.screening_tasks);

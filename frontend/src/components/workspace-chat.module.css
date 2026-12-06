@@ -302,9 +302,6 @@ a.messageFile {
 }
 .taskGuidance { color: #fff4cf; font-size: .8125rem; line-height: 1.5; white-space: pre-line; }
 .taskGuidance:not(:empty) { margin-top: .25rem; }
-.taskDetails { margin-top: .25rem; color: #b9cee5; font-size: .8rem; }
-.taskDetails > summary { cursor: pointer; }
-.taskDetails > p { margin: .25rem 0 0; white-space: pre-line; }
 .error, .notice { padding: .5rem 1rem; font-size: .875rem; }
 .error { color: #ffb3ad; }
 .mascotButton { cursor: pointer; touch-action: manipulation; }

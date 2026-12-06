@@ -386,7 +386,7 @@ function ReviewRow({ kind, entry, deal, data, state, sources, sectionProps, expa
   const evidence = kind === "evidence";
   const status = statusLabel(entry.finding ?? ({ status: "unresolved" } as Finding), entry.status === "clear", entry.status ?? "", kind);
   const sourceAreas = entry.sourceIds ? evidenceAreas(deal, entry.sourceIds).filter((area): area is keyof typeof areaLabels => area !== "evidence").map(area => areaLabels[area]).join(" · ") : "";
-  return <article className={styles.row} data-kind={kind} data-expanded={expanded || undefined} data-provider={entry.provider} data-source-key={entry.evidenceSource?.key && evidence ? entry.evidenceSource.key : undefined} data-finding-id={entry.finding?.id} data-state={entry.status}>
+  return <article className={styles.row} data-kind={kind} data-expanded={expanded || undefined} data-provider={entry.provider} data-source-key={entry.evidenceSource?.key && evidence ? entry.evidenceSource.key : undefined} data-finding-id={evidence ? undefined : entry.finding?.id ?? entry.sourceKey} data-state={entry.status}>
     <button type="button" className={`${styles.rowToggle} ${evidence ? styles.evidenceToggle : ""}`} aria-expanded={expanded} aria-controls={detailId} onClick={onToggle}>
       <SourceMark appearance={appearance} />
       <span className={styles.rowLabel}><strong>{entry.title}</strong><small>{evidence ? [entry.evidenceSource?.kind, sourceAreas].filter(Boolean).join(" · ") : entry.source}</small></span>
@@ -476,21 +476,25 @@ function evidenceEntries(deal: DealDetail, sources: EvidenceSource[]) {
 
 export function TwinReview({ kind, deal, data, state, sectionProps }: TwinReviewProps) {
   const idPrefix = useId().replace(/:/g, "");
-  const [openId, setOpenId] = useState<string | null>(() => deal.findings.find(finding => finding.is_current && (finding.id === sectionProps.initialFinding || finding.check_key === sectionProps.initialFinding))?.id ?? null);
   const sources = useEvidenceIndex(deal);
   const entries: ReviewEntry[] = kind === "evidence" ? evidenceEntries(deal, sources) : findingEntries(deal, data?.packet, kind, sources);
   if (kind === "risks" && data) for (const [title, check] of Object.entries(data.screening_tasks ?? {})) {
     if (!deal.findings.some(finding => finding.is_current && finding.check_key === check)) entries.push({ id:`screening:${check}`, title, result:"", source:"OpenSanctions", provider:"opensanctions", isFile:false, status:"needs_info", sourceKey:check, screeningCheck:check });
   }
-  for (const item of data?.trade_reviews ?? []) {
-    const label = ({market_export:"出口合规",market_import:"进口合规",counterparty_identity:"买方身份核实"})[item.key];
-    const area = item.key === "counterparty_identity" ? "risks" : "compliance";
-    if (kind === area && data?.blockers.includes(label) && !deal.findings.some(finding => finding.is_current && finding.check_key === item.key)) entries.push({id:`trade:${item.key}`,title:label,result:"",source:"",provider:"document",isFile:false,status:"needs_info",sourceKey:item.key,tradeCheck:item.key});
+  for (const [check, label] of [["market_export", "出口合规"], ["market_import", "进口合规"], ["counterparty_identity", "买方身份核实"]] as const) {
+    const area = check === "counterparty_identity" ? "risks" : "compliance";
+    if (kind === area && data?.blockers.includes(label) && !deal.findings.some(finding => finding.is_current && finding.check_key === check)) {
+      entries.push({ id: `trade:${check}`, title: label, result: "等待本商机的核验资料。", source: "",
+        provider: "document", isFile: false, status: "needs_info", sourceKey: check, tradeCheck: check });
+    }
   }
+  const [expanded, setExpanded] = useState<{ id: string | null }>();
+  const target = entries.find(entry => entry.id === sectionProps.initialFinding || entry.sourceKey === sectionProps.initialFinding);
+  const openId = expanded ? expanded.id : target?.id ?? null;
   const ordered = kind === "evidence" ? entries : [...entries].sort((a, b) => Number(b.status === "flagged" || b.status === "needs_info") - Number(a.status === "flagged" || a.status === "needs_info"));
   const label = kind === "risks" ? "风险核验记录" : kind === "compliance" ? "合规核验记录" : "证据来源记录";
   return <div className={styles.preview} data-kind={kind} aria-label={label}>
     <ReviewGroup entries={ordered} kind={kind} deal={deal} data={data} state={state} sources={sources} sectionProps={sectionProps} openId={openId} idPrefix={idPrefix}
-      onToggle={id => setOpenId(current => current === id ? null : id)} />
+      onToggle={id => setExpanded({ id: openId === id ? null : id })} />
   </div>;
 }

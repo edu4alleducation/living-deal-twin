@@ -73,8 +73,9 @@ function suggestedReviewTask(answer: Feed["items"][number] | undefined) {
   return typeof label === "string" && Object.hasOwn(tradeTaskKeys, label) ? label : "";
 }
 
-function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding, children }: {
+function SelectedTask({ threadId, task, guidanceId, disabled, inline, onRemove, onApprove, onViewFinding, children }: {
   threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
+  inline: boolean;
   onApprove?: () => void;
   onViewFinding?: () => void;
   children?: ReactNode;
@@ -89,17 +90,12 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
     });
     return () => request.abort();
   }, [threadId, task]);
-  const [instruction, ...details] = guidance.split("\n").filter(line => line.trim());
   return <div className={`${styles.attachment} ${styles.selectedTask} ${styles.taskMention}`}>
     <div>
-      <span>待处理 · {task}</span>
+      {!inline && <span>待处理 · {task}</span>}
       <div id={guidanceId} className={styles.taskGuidance} role="status">
-        {instruction || "正在读取任务要求…"}
+        {guidance || "正在读取任务要求…"}
       </div>
-      {details.length > 0 && <details className={styles.taskDetails}>
-        <summary>查看任务说明</summary>
-        <p>{details.join("\n")}</p>
-      </details>}
       {onViewFinding && <button type="button" className={styles.findingLink} onClick={onViewFinding}>查看核验记录</button>}
       {guidance && onApprove && <div className={styles.taskDecision}>
         <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
@@ -229,7 +225,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [draft, setDraft] = useState(resume?.draft ?? "");
   const [attachments, setAttachments] = useState<{ file: File; id: string }[]>([]);
   const [task, setTask] = useState(resume?.task ?? "");
-  const [requirementDetail, setRequirementDetail] = useState<Pick<DealDetail, "requirements" | "documents">>();
+  const [taskReveal, setTaskReveal] = useState<{ label: string }>();
+  const revealedTask = useRef<typeof taskReveal>(undefined);
+  const [requirementDetail, setRequirementDetail] = useState<Pick<DealDetail, "requirements" | "documents" | "actions" | "findings">>();
   const taskGuidanceId = useId();
   const quickQuestionsId = useId();
   const [quickQuestionsOpen, setQuickQuestionsOpen] = useState(false);
@@ -297,10 +295,28 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     findingTargets.set(item.label, findingTargets.has(item.label) ? null : item.finding_id);
   }
 
+  function findingTarget(label: string) {
+    if (findingTargets.has(label)) return findingTargets.get(label);
+    const requirement = requirementDetail?.requirements.find(item => item.review_status === "proposed"
+      && label === `买方要求待审核：${item.label}`);
+    if (requirement) return requirement.id;
+    const action = requirementDetail?.actions.find(item => item.state === "open" && item.title === label);
+    const finding = action?.finding_id && requirementDetail?.findings.find(item =>
+      item.is_current && item.id === action.finding_id);
+    if (finding) return finding.id;
+    return delivery?.screening_tasks?.[label] ?? (delivery?.blockers.includes(label)
+      ? tradeTaskKeys[label as keyof typeof tradeTaskKeys] : undefined);
+  }
   function openFinding(label: string) {
-    const findingId = findingTargets.get(label);
+    const findingId = findingTarget(label);
     return findingId && onViewDeal ? () => onViewDeal(undefined, findingId) : undefined;
   }
+  const requestedFinding = taskReveal?.label === task ? findingTarget(task) : undefined;
+  useEffect(() => {
+    if (!taskReveal || !requestedFinding || !onViewDeal || revealedTask.current === taskReveal) return;
+    revealedTask.current = taskReveal;
+    onViewDeal(undefined, requestedFinding);
+  }, [onViewDeal, taskReveal, requestedFinding]);
   useEffect(() => {
     if (!dealId || !feed || !delivery || !submittedUploads.current.size || !onViewDeal) return;
     let findingId: string | undefined;
@@ -528,13 +544,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }
 
   useEffect(() => {
-    if (!dealId || !task.startsWith("买方要求待审核：")) return;
+    if (!dealId || !task || requestedFinding && !task.startsWith("买方要求待审核：")) return;
     let current = true;
     void productApi.getDeal(dealId).then(result => {
       if (current) setRequirementDetail(result);
     }).catch(() => undefined);
     return () => { current = false; };
-  }, [dealId, task, delivery?.revision]);
+  }, [dealId, task, requestedFinding, delivery?.revision]);
 
   const newsVerified = newsTasks.has(task) && delivery?.packet?.items.some(item =>
     item.label === task && item.checklist_status === "verified");
@@ -693,7 +709,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 
   useEffect(() => {
     if (inlineWorkflow && task) showWorkflowReply();
-  }, [inlineWorkflow, task, showWorkflowReply]);
+  }, [inlineWorkflow, task, taskReveal, showWorkflowReply]);
 
   useEffect(() => {
     if (workflowPending && history.current) history.current.scrollTop = history.current.scrollHeight;
@@ -905,7 +921,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
   const selectedTaskPanel = task && threadId && !reportDelay && <SelectedTask key={`${task}:${shipmentDocument ?? followupDocument ?? ""}`} threadId={threadId} task={task}
-        guidanceId={taskGuidanceId} disabled={replying}
+        guidanceId={taskGuidanceId} disabled={replying} inline={inlineWorkflow}
         onViewFinding={openFinding(task)}
         onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
         onRemove={() => { request.current = null; setTask(""); }}>
@@ -1027,7 +1043,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                 }
                 request.current = null;
                 setTask(selected);
-                messageInput.current?.focus();
+                if (pinnedDetails) setTaskReveal({ label: selected });
+                messageInput.current?.focus({ preventScroll: true });
               } : undefined} /> : item.content && <p>{item.content}</p>}
             {assistant && onViewDeal && quickTarget && <button type="button" className={styles.findingLink}
               onClick={() => onViewDeal(quickTarget)}>{quickTarget === "inspection" ? "打开验收清单" : "查看交付安排"}</button>}
@@ -1049,6 +1066,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               <button type="button" disabled={replying || reportDelay} onClick={() => {
                 request.current = null;
                 setTask(reviewTask);
+                if (pinnedDetails) setTaskReveal({ label: reviewTask });
               }}>复核资料 · {reviewTask}</button>
             </div>}
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
@@ -1087,7 +1105,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           onShowVerification={showVerification} />}
 
         {inlineWorkflow && selectedTaskPanel && <div className={styles.workflowCard}>
-          <GuidedDealReply title="请处理这项核验">{selectedTaskPanel}</GuidedDealReply>
+          <GuidedDealReply title={task}>{selectedTaskPanel}</GuidedDealReply>
         </div>}
       </DealChatMascotSlot.Provider>
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}

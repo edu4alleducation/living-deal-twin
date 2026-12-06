@@ -21,8 +21,10 @@ from app.db.models import (
     Company,
     Deal,
     DealEvent,
+    DealParty,
     Evidence,
     Finding,
+    Opportunity,
     Product,
     Requirement,
     SourceSnapshot,
@@ -543,10 +545,11 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     if finding and finding.check_key == CLEARANCE_CHECK:
         instruction = ("请买方或其报关行提供本批货物的书面确认。"
                        if finding.kind == BUYER else "请向我方负责清关的团队索取本批货物的书面确认。")
-        return (
-            "上传清关确认 PDF，写明买方法定全称、进口申报主体及 EORI。\n"
-            f"{instruction}"
-        )
+        return "\n".join(filter(None, (
+            item.explanation if item else "",
+            instruction,
+            "请上传清关确认 PDF，写明买方法定全称、本批货物的进口申报主体及实际使用的 EORI。",
+        )))
     followups = [
         feishu_workspace_answers.compliance_followup_text(followup)
         for followup in (view.packet.compliance_followups if view.packet else []) if followup.task == task
@@ -572,19 +575,32 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     }
     if task in trade_instructions:
         document, fields = trade_instructions[task]
+        reason = item.explanation.strip() if item else ""
         for review in view.trade_reviews:
-            if CHECK_LABELS[review.key] == task and review.filename:
-                if review.key == "counterparty_identity":
-                    return "请核对登记资料中的买方名称和登记编号。"
-                return "复核已上传的 PDF，确认与本批货物一致。"
-        guidance = f"上传{document}，列明{fields}。"
-        action = "已上传请回复文件名和对应页码。"
-        reason = item.explanation if item else ""
+            if CHECK_LABELS[review.key] != task or not review.filename:
+                continue
+            review_fields = "买方法定名称、注册地和登记编号" if review.key == "counterparty_identity" else fields
+            return f"复核《{review.filename}》，确认其中列明{review_fields}，且与本商机一致。"
+        buyer = db.scalar(
+            select(Company.legal_name).join(DealParty, (DealParty.company_id == Company.id)
+                                            & (DealParty.workspace_id == Company.workspace_id))
+            .where(DealParty.workspace_id == deal.workspace_id, DealParty.deal_id == deal.id,
+                   DealParty.role == "buyer")
+            .limit(1)
+        )
+        market = db.scalar(select(Opportunity.market).where(
+            Opportunity.id == deal.opportunity_id, Opportunity.workspace_id == deal.workspace_id,
+        )) if deal.opportunity_id else None
+        model = db.scalar(select(Product.sku).where(Product.id == deal.product_id,
+                                                   Product.workspace_id == deal.workspace_id)) if deal.product_id else None
+        scope = " · ".join(filter(None, (buyer, model, market)))
+        guidance = f"请为 {scope} 上传{document}，列明{fields}。" if scope else f"请上传{document}，列明{fields}。"
+        action = "如果资料已上传，请回复文件名和对应页码。"
         if len(reason) <= 160:
             _, _, request = reason.partition("请补充")
             if request and task in {CHECK_LABELS["market_export"], CHECK_LABELS["market_import"]}:
                 action = f"也可先回复{request.rstrip('。')}。"
-        return "\n".join([guidance, action, *followups])
+        return "\n".join(filter(None, (reason, guidance, *followups, action)))
     if task in SCREENING_LABELS.values():
         decision = "是否批准结束此项筛查待办，继续处理商机？"
         if not item or not item.explanation:
