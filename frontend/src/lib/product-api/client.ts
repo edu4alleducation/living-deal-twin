@@ -23,6 +23,8 @@ const mutationResponseTimeoutMs = 25_000;
 
 // Deduplicate transport work. Completed, mapped reads use the scoped cache below.
 const pendingReads = new Map<string, Promise<unknown>>();
+let conversationRequest = 0;
+const conversationVersions = new Map<string, { etag: string; revision?: number; request: number }>();
 function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const method = (init.method ?? "GET").toUpperCase();
     if (method !== "GET" || init.signal) return performRequest<T>(path, init);
@@ -47,6 +49,8 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
     let response: Response;
     const requestEpoch = authEpoch;
     const method = init.method ?? "GET";
+    const conversationRead = method === "GET" && /^\/chat\/conversations\/[^/?]+$/.test(path);
+    const conversationSequence = conversationRead ? ++conversationRequest : 0;
     const evaluatesWorkspacePdf = method === "POST" && (path === "/files" || path.startsWith("/workspace/records/"));
     const responseTimeoutMs = ["GET", "HEAD"].includes(method) || evaluatesWorkspacePdf ? readResponseTimeoutMs : mutationResponseTimeoutMs;
     try {
@@ -58,6 +62,20 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
     const hint = response.headers.get('X-Data-Source');
     if (hint === 'fixtures' || hint === 'backend')
         source = hint;
+    if (conversationRead && requestEpoch === authEpoch && (response.ok || response.status === 304)) {
+        // A full refresh may finish while an earlier conditional poll is still in flight.
+        if (conversationSequence < (conversationVersions.get(path)?.request ?? 0)) {
+            if (headers.has("If-None-Match")) return undefined as T;
+        } else {
+            const etag = response.headers.get("ETag");
+            if (etag) {
+                const value = response.headers.get("X-Deal-Revision");
+                const revision = value !== null && /^\d+$/.test(value) ? Number(value) : undefined;
+                conversationVersions.set(path, { etag, revision, request: conversationSequence });
+            } else if (response.ok) conversationVersions.delete(path);
+        }
+        if (response.status === 304 && new Headers(init.headers).has("If-None-Match")) return undefined as T;
+    }
     // Opening a conversation and translating an excerpt do not change deal data.
     const readOnlyPost = method === "POST" && (
         path === "/source-translations" || path === "/chat/conversations"
@@ -65,6 +83,7 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
     );
     if (response.ok && !["GET", "HEAD"].includes(method.toUpperCase()) && !readOnlyPost) {
         pendingReads.clear();
+        conversationVersions.clear();
         readCache.invalidate();
     }
     if (response.status === 204)
@@ -75,6 +94,7 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
             authEpoch++;
             csrfToken = '';
             pendingReads.clear();
+            conversationVersions.clear();
             readCache.setScope(null);
         }
         throw new ApiError(response.status, payload?.error?.code ?? 'request_failed', payload?.error?.message ?? '请求失败，请稍后重试。', payload?.error?.details ?? {});
@@ -187,6 +207,18 @@ const uncachedProductApi = {
         request<Schemas["ConversationFeed"]>("/chat/conversations/new-home", { method: "POST" }),
     getConversation: (threadId: string, before?: number) =>
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}` + query({ before })),
+    async pollConversation(threadId: string, dealId?: string | null) {
+        const path = `/chat/conversations/${id(threadId)}`;
+        const version = conversationVersions.get(path);
+        const feed = await request<Schemas["ConversationFeed"] | undefined>(path,
+            version ? { headers: { "If-None-Match": version.etag } } : {});
+        let revision = conversationVersions.get(path)?.revision;
+        // Preserve refreshes when talking to an older backend or local fixtures.
+        if (dealId && revision === undefined) revision = (await request<{ revision: number }>(
+            `/deals/${id(dealId)}/revision`).catch(() => undefined))?.revision;
+        if (dealId && revision !== undefined) invalidateOlderDealReads(dealId, revision);
+        return { feed, revision };
+    },
     getConversationTaskGuidance: (threadId: string, task: string, signal?: AbortSignal) =>
         request<Schemas["TaskGuidance"]>(
             `/chat/conversations/${id(threadId)}/task-guidance` + query({ task }), { signal }),
@@ -265,7 +297,7 @@ const uncachedProductApi = {
                 csrfToken = result.csrf_token;
                 if (typeof window !== 'undefined' && result.user?.id && result.workspace?.id) {
                     const scope = JSON.stringify([source, result.workspace.id, result.user.id, result.role, [...result.capabilities].sort()]);
-                    if (readCache.getScope() && readCache.getScope() !== scope) { authEpoch++; pendingReads.clear(); }
+                    if (readCache.getScope() && readCache.getScope() !== scope) { authEpoch++; pendingReads.clear(); conversationVersions.clear(); }
                     readCache.setScope(scope);
                 }
                 return result;
@@ -413,9 +445,7 @@ const uncachedProductApi = {
     },
     async getDealRevision(dealId: string): Promise<{ revision: number }> {
         const result = await request<{ revision: number }>(`/deals/${id(dealId)}/revision`);
-        const detail = peekApiRead("getDeal", dealId);
-        const delivery = peekApiRead("getDelivery", dealId);
-        if ((detail && result.revision > detail.revision) || (delivery && result.revision > delivery.revision)) { pendingReads.clear(); readCache.invalidate(); }
+        invalidateOlderDealReads(dealId, result.revision);
         return result;
     },
     async getActivity(dealId: string, cursor?: string): Promise<Page<Activity>> {
@@ -580,11 +610,20 @@ const uncachedProductApi = {
         finally {
             csrfToken = '';
             pendingReads.clear();
+            conversationVersions.clear();
             readCache.setScope(null);
         }
     },
 };
 
+function invalidateOlderDealReads(dealId: string, revision: number) {
+    const detail = peekApiRead("getDeal", dealId);
+    const delivery = peekApiRead("getDelivery", dealId);
+    if ((detail && revision > detail.revision) || (delivery && revision > delivery.revision)) {
+        pendingReads.clear();
+        readCache.invalidate();
+    }
+}
 
 // These are ordinary JSON reads only. Identity, revision probes, job polling and
 // expiring download URLs deliberately bypass completed-response caching.

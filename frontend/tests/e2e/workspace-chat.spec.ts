@@ -932,7 +932,9 @@ test("pending discoveries refresh in an open deal chat without a new message", a
     } });
   });
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
-  await page.route(`**/api/v1/chat/conversations/${threadId}`, route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/conversations/${threadId}`, route => route.fulfill({
+    json: feed, headers: { ETag: `"revision-${revision}"`, "X-Deal-Revision": String(revision) },
+  }));
   await page.route(`**/api/v1/deals/${dealId}/revision`, route => route.fulfill({ json: { revision } }));
   await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
     json: { revision, phase: "review", blockers: ["进口合规"], record: {},

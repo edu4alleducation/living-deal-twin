@@ -1,13 +1,15 @@
+import json
 import re
 from datetime import datetime
+from hashlib import sha256
 from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import Field, StringConstraints, ValidationError
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.providers import get_provider_client
@@ -302,6 +304,38 @@ def hosted_chat(settings: Settings) -> bool:
     return bool(settings.vercel == "1" or settings.vercel_env)
 
 
+def _conversation_version(db, row, actor):
+    """Read small change markers before rebuilding the full checklist/feed."""
+    messages = ConversationMessage.conversation_id == row.id
+    revision = select(Deal.revision).where(
+        Deal.id == row.deal_id, Deal.workspace_id == row.workspace_id,
+    ).scalar_subquery()
+    expired = select(func.count()).select_from(Finding).where(
+        Finding.workspace_id == row.workspace_id, Finding.deal_id == row.deal_id,
+        Finding.is_current.is_(True), Finding.valid_until <= utc_now(),
+    ).scalar_subquery()
+    title = select(ConversationMessage.details["chat_title"].as_string()).where(
+        messages, ConversationMessage.role == "user",
+    ).order_by(ConversationMessage.position).limit(1).correlate(None).scalar_subquery()
+    due = (
+        select(ConversationMessage.position)
+        .where(messages, ConversationMessage.pending_at <= utc_now())
+        .order_by(ConversationMessage.pending_at, ConversationMessage.position)
+        .limit(1).correlate(None).scalar_subquery()
+    )
+    last, pending, revision, expired, title, due = db.execute(select(
+        func.max(ConversationMessage.position),
+        func.count(ConversationMessage.pending_at), revision, expired, title, due,
+    ).where(messages)).one()
+    value = [str(actor.user_id), actor.role, str(row.id), str(row.archived_at),
+             last, pending, revision, expired, title]
+    version = '"' + sha256(json.dumps(value).encode()).hexdigest()[:24] + '"'
+    headers = {"ETag": version, "Cache-Control": "no-store"}
+    if revision is not None:
+        headers["X-Deal-Revision"] = str(revision)
+    return headers, due
+
+
 @router.post("/conversations", response_model=ConversationFeed)
 def open_chat(
     body: OpenConversation,
@@ -498,27 +532,33 @@ def reopen_conversation(
     return feed(db, row, actor)
 
 
-@router.get("/conversations/{conversation_id}", response_model=ConversationFeed)
+@router.get("/conversations/{conversation_id}", response_model=ConversationFeed,
+            responses={304: {"description": "Conversation unchanged"}})
 def conversation_feed(
     conversation_id: UUID,
     background: BackgroundTasks,
+    response: Response,
     before: int | None = Query(None, gt=0),
+    if_none_match: str | None = Header(None),
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
     row = conversations.get_conversation(db, actor, conversation_id)
-    if before is not None or row.archived_at or not hosted_chat(settings):
+    if before is not None:
         return feed(db, row, actor, before)
-    due_position = db.scalar(
-        select(ConversationMessage.position)
-        .where(
-            ConversationMessage.conversation_id == row.id,
-            ConversationMessage.pending_at <= utc_now(),
-        )
-        .order_by(ConversationMessage.pending_at, ConversationMessage.position)
-        .limit(1)
-    )
+    headers, due_position = _conversation_version(db, row, actor)
+    response.headers.update(headers)
+    if if_none_match == headers["ETag"]:
+        resume = due_position is not None and not row.archived_at and hosted_chat(settings)
+        db.rollback()
+        if resume:
+            from app.services.conversation_worker import process_submitted_message
+
+            background.add_task(process_submitted_message, settings, due_position)
+        return Response(status_code=304, headers=headers)
+    if row.archived_at or not hosted_chat(settings):
+        return feed(db, row, actor)
     return queued_feed(db, row, actor, background, settings, due_position)
 
 
@@ -634,12 +674,22 @@ class FeishuDealState(StrictModel):
 
 def connection_state(db, settings, actor):
     from app.db.models import Workspace
-    from app.services.feishu_deal_links import configured, enabled
+    from app.services.feishu_deal_links import configured
 
     ready = configured(settings, actor.workspace_id)
+    connected = False
+    if ready:
+        flag = Workspace.setup["feishu_connection_enabled"]
+        kind = (func.json_typeof(flag) if db.get_bind().dialect.name == "postgresql"
+                else func.json_type(Workspace.setup, "$.feishu_connection_enabled"))
+        row = db.execute(select(Workspace.id, flag, kind).where(
+            Workspace.id == actor.workspace_id,
+        )).one_or_none()
+        # Missing means enabled by default; an explicit JSON null remains disabled.
+        connected = bool(row and (True if row[2] is None else row[1]))
     return FeishuChatConnection(
         configured=ready,
-        connected=ready and enabled(db.get(Workspace, actor.workspace_id)),
+        connected=connected,
         group="已配置的团队群" if ready else None,
     )
 

@@ -543,19 +543,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   useEffect(() => {
     if (!threadId || busy) return;
     let current = true;
-    let checkingRevision = false;
+    let checking = false;
     const refresh = () => {
-      if (document.visibilityState !== "visible") return;
-      if (dealId && !checkingRevision) {
-        checkingRevision = true;
-        void productApi.getDealRevision(dealId).then(result => {
-          if (current) setObservedDeal(previous =>
-            previous?.id === dealId && previous.revision >= result.revision
-              ? previous : { id: dealId, revision: result.revision });
-        }).catch(() => undefined).finally(() => { checkingRevision = false; });
-      }
-      void productApi.getConversation(threadId).then(result => {
+      if (document.visibilityState !== "visible" || checking) return;
+      checking = true;
+      void productApi.pollConversation(threadId, dealId).then(({ feed: result, revision }) => {
         if (!current) return;
+        if (dealId && revision !== undefined) setObservedDeal(previous =>
+          previous?.id === dealId && previous.revision >= revision
+            ? previous : { id: dealId, revision });
+        if (!result) return;
         setFeed(value => {
           if (!value || value.id !== result.id) return value;
           const first = result.items[0]?.position;
@@ -563,9 +560,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           const older = value.items.filter(item => item.position < first);
           return { ...result, items: [...older, ...result.items], next_cursor: older.length ? value.next_cursor : result.next_cursor };
         });
-      }).catch(() => undefined);
+      }).catch(() => undefined).finally(() => { checking = false; });
     };
-    const timer = window.setInterval(refresh, 5_000);
+    const timer = window.setInterval(refresh, replying ? 1_000 : 5_000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
@@ -574,7 +571,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [dealId, threadId, busy]);
+  }, [dealId, threadId, busy, replying]);
 
   useEffect(() => {
     if (inlineWorkflow && task) showWorkflowReply();

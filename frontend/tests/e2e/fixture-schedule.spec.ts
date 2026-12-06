@@ -4,18 +4,23 @@ type Session = { csrf_token: string; user: { id: string } };
 type Slot = { label: string; start: string; end: string };
 
 test("schedule links to its ongoing delivery Twin", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2026-11-30T12:00:00+08:00"));
+  const schedule = await (await page.request.get("/api/v1/delivery/schedule")).json() as Schedule;
+  const orderSlot = schedule.orders.find(order => order.deal_id === "10000000-0000-4000-8000-000000000002")?.assignment?.slot;
+  expect(orderSlot).toBeTruthy();
+  const scheduledAt = new Date(orderSlot!.start);
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit" }).format(scheduledAt);
+  await page.clock.setFixedTime(scheduledAt);
   await page.goto('/schedule');
-  await page.getByRole('button', { name: /11\/30.*1 项验收/ }).click();
+  await page.getByRole('button', { name: new RegExp(`${day}.*1 项验收`) }).click();
   const order = page.locator('dialog a[href="/twins/10000000-0000-4000-8000-000000000002?view=delivery"]');
   await expect(order).toBeVisible();
   await order.click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国交付订单', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '验收与交付安排', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '交付安排', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '交付', exact: true })).toHaveAttribute('aria-current', 'step');
   await page.getByRole('button', { name: '核验与证据', exact: true }).click();
   await expect(page.getByRole('group', { name: '商机分身关联图' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '验收与交付安排', exact: true })).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: '交付安排', exact: true })).not.toBeVisible();
 });
 type Schedule = {
   slots: Slot[];

@@ -12582,6 +12582,22 @@
           },
           {
             "in": "header",
+            "name": "if-none-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
+          },
+          {
+            "in": "header",
             "name": "X-Demo-User",
             "required": false,
             "schema": {
@@ -12639,6 +12655,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "304": {
+            "description": "Conversation unchanged"
           },
           "422": {
             "content": {

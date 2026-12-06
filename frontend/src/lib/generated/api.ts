@@ -6592,6 +6592,7 @@ export interface operations {
                 before?: number | null;
             };
             header?: {
+                "if-none-match"?: string | null;
                 "X-Demo-User"?: string | null;
                 "X-Workspace-ID"?: string | null;
                 authorization?: string | null;
@@ -6611,6 +6612,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConversationFeed"];
                 };
+            };
+            /** @description Conversation unchanged */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

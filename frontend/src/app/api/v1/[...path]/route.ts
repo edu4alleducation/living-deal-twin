@@ -26,7 +26,7 @@ async function handle(request: Request, context: Context) {
         const publicUrl = new URL(request.url);
         target.search = publicUrl.search;
         const headers = new Headers();
-        for (const key of ["accept", "content-type", "cookie", "authorization", "origin", "sec-fetch-site", "x-csrf-token", "idempotency-key"]) {
+        for (const key of ["accept", "content-type", "cookie", "authorization", "origin", "sec-fetch-site", "x-csrf-token", "idempotency-key", "if-none-match"]) {
             const value = request.headers.get(key);
             if (value)
                 headers.set(key, value);
