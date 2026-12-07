@@ -1,41 +1,130 @@
-# 商机分身 · Living Deal Twin
+# 知球 Zhiqiu · 商机分身
 
-**知己知彼，出海有底**
+**知己知彼，出海有底。**
 
-An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company and product knowledge, and Feishu connection settings. The FastAPI backend supports case creation, PDF evidence, provider research, revision history, and an internal Feishu bot. The web app can run against FastAPI or use an explicit frontend-only fixture mode for design previews.
+知球面向中国制造商和出口团队，为每笔海外商机建立一个持续更新的数字分身。从收到询盘到履约交付，团队可以在同一处核对买方、产品和目的地要求，审批报价、记录买方接受，并将承诺落实为验收、发运和到货记录。
 
-| Folder | Responsibility |
+[知乎黑客松作品页](https://www.zhihu.com/hackathon/project/90290?activity_code=zhihu_hackathon_2026_p3) · [免登录预览](https://zhiqiu.app/preview) · [团队登录](https://zhiqiu.app/sign-in) · [演示手册](docs/demo-walkthroughs.md)
+
+知乎黑客松 2026 第三期 · 湾区共创季 · 赛道 3「AI × 出海」
+
+参赛团队 **新马人工不智能联合研究所**
+
+## 快速体验
+
+- **访客**可以浏览线上预置案例、历史对话、核验依据、报价、买方确认文件和交付安排。访客权限为只读，AI 对话、上传和编辑需要团队账号。手机上打开案例后，点顶部的 **商机详情** 即可切换四个阶段。
+- **团队成员**通过 [登录页](https://zhiqiu.app/sign-in) 进入团队工作区。首页可从询盘开始，也可通过 **对话** 打开待办和已有商机。参与演示审批或上传时，使用获授权的独立演练工作区。
+- **第一次看**可以直接打开 [勒阿弗尔案例](https://zhiqiu.app/preview/LP-26-063)，查看已批准的报价、买方签署文件和交付计划。再看 [鹿特丹案例](https://zhiqiu.app/preview/MW-26041)，体验证据有缺口时如何定位对应的核验项。
+- **完整流程**使用德国买方的 PCE 演练。它从询价单和证据核验开始，经过多语言报价与买方确认，最后记录验收、发运和到货。演练材料与准备步骤见 [网站演示手册](docs/demo-walkthroughs.md#live-website-runs)。
+
+线上访客预览与本地开发夹具各有独立入口。线上展示七个预置案例。本仓库的本地启动步骤用于运行可编辑的开发工作区，样例和配置与线上环境独立。
+
+### 预置案例一览
+
+| 案例 | 可以观察的业务状态 |
 | --- | --- |
-| `frontend/` | Next.js App Router, TypeScript, product pages and a replaceable HTTP API adapter |
-| `backend/` | FastAPI, typed public models, SQLAlchemy, Alembic, local seed and tests |
-| `contracts/` | Generated OpenAPI and validated shared JSON examples |
-| `scripts/` | Contract export, seed entry points and local database initialization |
-| `docs/` | Preserved implementation plan, milestone scope and local verification record |
+| 勒阿弗尔 · LP-26-063 | 报价已被买方接受，等待现场验收 |
+| 鹿特丹 · MW-26041 | 买方已澄清流量口径，仍需核对测试证据与进口资料 |
+| 卑尔根 · NK-26118 | 两份报告对应不同配置，团队保留证据并结束报价 |
+| 杜伊斯堡 · RA-26-204 | 多产品订单已有部分技术证据，仍需复核手册、身份与包装 |
+| 裕廊 · TC-26-087 | 已核对操作手册和收货资料，买方身份仍待处理 |
+| 赫尔 · VW-26040 | 买方因预算暂停采购，团队记录原因并结束商机 |
+| 喀山 · VK-26105 | 模拟名单候选匹配，等待人工复核 |
 
-## Prerequisites
+## 解决什么问题
 
-- Node.js 22.15.1 and npm 10.9.2 (the tested laptop toolchain).
-- Python 3.13 and uv 0.12.7 (clean acceptance used CPython 3.13.9).
-- Docker Desktop / Docker Compose, or an existing **isolated local** PostgreSQL 16 database.
-- Dependency registry access for the first install. No Supabase, Zhihu, Feishu or Vercel credentials are required for the local bootstrap.
+中国制造商收到海外询盘时，需要回答三件事。买方是否值得进一步合作，产品与文件是否满足适用要求，团队是否能按承诺履约。判断依据通常散落在买方邮件、工程测试报告、企业产品资料和运输排程里。任何一份资料更新，都可能影响之前的判断。
 
-Dependencies are locked in `frontend/package-lock.json` and `backend/uv.lock`. Use the lockfiles rather than independently scaffolding another application.
+知球把这些信息挂在同一笔商机上。每项判断保留来源和证据，尚未核查的事项会显示缺什么、需要向谁确认。批准的报价、买方接受记录和交付结果沿用同一套业务记录，方便追溯当时为什么作出承诺，以及最终交付了什么。项目的行业背景及出口案例见 [知乎参赛说明](https://www.zhihu.com/hackathon/project/90290?activity_code=zhihu_hackathon_2026_p3) 和 [中国信保转载的行业报道](https://zj.sinosure.com.cn/xwzx/tpxw/215581.shtml)。
 
-## Local setup
+## 四阶段工作流
 
-Run from the repository root:
+参赛演示以一份德国买方询盘贯穿全流程。买方采购两台 **HL-F160 工业消防泵**，每台配备一个用于监测的 Wi-Fi 网桥，并由制造商安排运输。
+
+### 1. 核验与证据
+
+1. 上传买方询价单（RFQ）。智能体结合企业资料和产品目录整理买方、目的地、型号、数量与技术要求，提交商机草稿供团队确认。
+2. 在 **风险、合规、产品适配、证据档案** 中核查结果。买方及联系人筛查结合 OpenSanctions、公开报道与身份资料。出现潜在名单匹配时，报价审批暂停，团队可查看记录并人工核实。
+3. 对照原始报告核对型号、数量、单位及试验工况。演示中，HL-F160 在 **100 psi** 下测得 **258 gpm**，满足买方在同一压力下要求的 **至少 250 gpm**，同时核对英文手册。
+4. 通过知乎查找 Wi-Fi 配件相关的出口经验，再用官方资料核对正式要求。团队可补充声明、进口注册确认和报关文件，并查看每项结论所引用的来源。获批的新合规要求可带着适用市场、行业和来源进入共享合规库。
+5. 团队解决必要的核验项后确认结果。对于高风险商机，团队也可以结束商机并记录原因，保留原始证据及筛查历史。
+
+### 2. 我方报价
+
+核验结果将产品和数量带入报价草稿。企业目录中有目的市场价格时，系统将其填入草稿。团队可调整价格和商业条款，并结合运输成本与利润空间核对运费建议。
+
+PCE 演练生成德文、英文和简体中文报价 PDF。团队预览并批准后，分身保存已签发版本。已有获批报价也可上传 PDF，或从工作区选用文件，进入同一买方确认流程。
+
+### 3. 买方确认
+
+团队在商机里上传买方签署的报价单。系统对照已批准版本核对产品和数量，打开签署原件供人工审阅。团队确认接受信息后，分身记录买方接受的具体报价版本和关联文件，再将这些条款带入交付。
+
+### 4. 履约交付
+
+- **安排时间**。团队核对备货日期、买方可参加验收的时间、验收台占用及运输截点。系统比较可行时段，显示原时段冲突和建议的验收、发运及预计到货时间，由团队确认。
+- **验收**。依据已约定的要求和已有作业规程准备检查清单。团队审核清单、逐项勾选并记录结果，确认验收通过后进入发运。
+- **发运**。根据买方已接受的条款和本次发运资料准备商业发票与装箱单。系统核对订单数量、发运数量和各包件明细。团队生成单据、核对实物包装，在承运方提货后记录实际发运。
+- **到货与归档**。记录到货日期，核对收到的产品与数量，可附收货凭证。交付完成后可以归档，需要查看或继续处理时可以恢复。
+
+跨订单冲突可在 PCE 演练中观察。原拟 **13:00–15:00** 的验收时段与勒阿弗尔订单占用冲突时，界面会解释验收台占用、两场验收的间隔和运输限制，并在符合约束时建议 **15:30–17:30**。排程以当前演练条件和已确认预约为准。
+
+## 工作区与飞书
+
+| 工作区 | 团队在这里处理什么 |
+| --- | --- |
+| **商机分身** | 买方要求、核验结果、证据、报价版本、已接受的条款与待办 |
+| **交付排程** | 验收预约、工作时间、共享验收资源、发运与到货安排 |
+| **业务伙伴** | 买方、分销商等交易方资料及其关联商机 |
+| **我们公司** | 制造商资料、产品目录、技术文档及企业文件 |
+| **全球合规** | 市场要求、研究来源、可复用合规记录与参考文件 |
+
+团队可以在首页问「哪些商机还卡在报价前」或「我今天应该优先处理什么」，再点进具体商机。智能体结合企业知识、当前检查和日程回答。在配置并授权的飞书对话中，同事也可提交询盘、补充文件、答复澄清问题并接收更新。网站与飞书依据商机和会话关联访问同一业务记录。部署与权限说明见 [飞书运行手册](docs/feishu-runbook.md)。
+
+## 知乎能力如何参与业务
+
+| 能力 | 在知球中的作用 |
+| --- | --- |
+| `zhida-fast-1p5` | 识别请求、规划知识查询、提取轻量信息及处理简单对话 |
+| `zhida-thinking-1p5` | 解读文档、对照技术证据、研究资料并决定后续调查 |
+| `zhida-agent` | 在团队明确要求多来源调查时，生成有来源的核验方案 |
+| 知乎搜索与问题发现 | 找到从业经验与相关讨论，识别缺失材料和需要向买方确认的问题 |
+| 全域搜索 | 补充买方信息、官方要求与可选业务方案 |
+| 工作区检索与知乎 RAG | 优先查找当前工作区的记录和 PDF 页面。工作区结果不足时，可在配置的私有知识库检索，并与当前文件核对 |
+
+社区经验帮助团队理解实务和调查方向。正式要求保留政府及贸易主管机构的原始依据。GLEIF 可补充法人实体资料，OpenSanctions 提供结构化名单筛查。模型输出的提取结果需要经结构化校验，潜在匹配和正式业务承诺交由团队处理。
+
+## 架构与技术实现
+
+```mermaid
+flowchart LR
+    Web["网页工作区"] --> API["FastAPI 业务服务"]
+    Feishu["飞书对话与后台工作进程"] --> API
+    API --> Agent["Python 智能体编排"]
+    Agent --> Sources["知乎、公开资料与工作区检索"]
+    API --> Store["PostgreSQL 与私有文档存储"]
+    API --> Docs["报价、发票与装箱单 PDF"]
+```
+
+- **前端**使用 Next.js App Router、React 和 TypeScript。团队对话与四个业务阶段共用同一商机上下文。
+- **后端**使用 Python、FastAPI 与 Pydantic。SQLAlchemy、PostgreSQL 和 Alembic 管理具备版本与证据关联的业务记录。线上使用 Supabase PostgreSQL 和私有对象存储，Web、API 和飞书后台进程由 Vercel 部署配置管理。
+- **文档**使用 pypdf 提取文本、ReportLab 生成报价与发运单据、PDFium 渲染 PDF 预览。技术证据检查型号、测量值、单位和运行条件，并保留相互冲突的记录供复核。
+- **持续调查**保存模型已执行的步骤、来源和待补信息。需求或共享文件更新后，依赖相关证据的结论可标记为需重新核查，后台工作进程可接续调查。
+- **排程与审批**由业务服务执行。调度比较跨订单可行方案与延误、成本等约束，保留已确认的预约。审批写入结合权限、版本检查、事务与重复请求保护。模型协助理解和准备材料，业务服务计算、校验并生成文件。
+- **权限与隔离**由服务端执行。团队数据绑定工作区和成员权限，写入受会话与 CSRF 校验保护。访客只能访问线上公开的预置样例。
+
+## 本地开发
+
+### 环境与安装
+
+建议使用 Node.js 22、npm 10、Python 3.13、uv 和 Docker Compose。安装时使用前端和后端锁文件。本地开发可使用独立的 PostgreSQL 16，初始化本地样例无需 Supabase、知乎、飞书或 Vercel 凭据。
+
+从仓库根目录执行。
 
 ```sh
 cp -n backend/.env.example backend/.env
 cp -n frontend/.env.example frontend/.env.local
 docker compose up -d --wait postgres
-```
 
-Compose exposes only `127.0.0.1:55432` and creates `living_deal_twin` and the separate `living_deal_twin_test` database. The checked-in `local_only` password is for this disposable local database only. For SQLAlchemy, use the `postgresql+psycopg://` URL scheme; `DATABASE_MIGRATION_URL` can select a separate direct connection for hosted migrations later. No hosted database is used. The named volume survives `docker compose stop`; do not remove it to reset a case.
-
-Install, migrate and seed:
-
-```sh
 cd backend
 uv sync --locked
 uv run alembic upgrade head
@@ -43,16 +132,16 @@ uv run python -m app.seed
 uv run alembic check
 ```
 
-Re-running `uv run python -m app.seed` is the repeatable bootstrap/demo seed command. It must preserve other workspaces. It is not a general production reset or an ingestion workflow.
+Compose 默认绑定 `127.0.0.1:55432`，并创建开发与测试数据库。本地样例密码仅用于此数据库。数据库连接使用 `postgresql+psycopg://`，迁移可通过 `DATABASE_MIGRATION_URL` 指定专用连接。
 
-Start FastAPI in one terminal:
+### 启动后端和前端
+
+分别在两个终端从仓库根目录启动。
 
 ```sh
 cd backend
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-
-Start Next.js in another:
 
 ```sh
 cd frontend
@@ -60,71 +149,20 @@ npm ci
 PRODUCT_API_MODE=backend WEB_LOCAL_SIGN_IN=true npm run dev -- --hostname 127.0.0.1
 ```
 
-Open [local sign-in](http://127.0.0.1:3000/sign-in) and select **继续本地工作区**. It opens the seeded PostgreSQL workspace. FastAPI exposes [health](http://127.0.0.1:8000/healthz), [database readiness](http://127.0.0.1:8000/readyz), [API documentation](http://127.0.0.1:8000/docs).
+打开 [本地登录页](http://127.0.0.1:3000/sign-in)，选择 **继续本地工作区**。本地登录依赖 `APP_ENV=local`、`LOCAL_FIXTURE_ACCESS=true`、回环数据库和上面的前端开关。`WEB_BASE_URL` 必须与浏览器打开的源一致，包括端口。可访问 [健康检查](http://127.0.0.1:8000/healthz)、[数据库就绪检查](http://127.0.0.1:8000/readyz) 和 [交互式 API 文档](http://127.0.0.1:8000/docs)。
 
-The web server uses server-side `API_BASE_URL`; database and provider credentials never belong in browser variables. Both applications can build/start independently; the page shows a recovery state when the API is unavailable and an empty state when no case has been seeded.
-
-## Frontend MVP usage
-
-The MVP is team-only. The entry route is `/sign-in` with Feishu web sign-in, followed by Twins (`/twins`, `/twins/[id]`), external Companies (`/companies`, `/companies/[id]`) and Our company (`/knowledge`). The top-right user menu opens Workspace settings (`/settings`), which contains Feishu resources and team access; `/settings/connections` redirects there. There are no guest, anonymous or public-demo features.
-
-For explicit local frontend development, set `PRODUCT_API_MODE=fixtures` in `frontend/.env.local`. This selects the local fixture API and keeps the returned session in `mode: "team"`:
+只调试界面时，可在 `frontend/` 中运行下列命令，然后打开 [本地样例界面](http://127.0.0.1:3001/twins)。
 
 ```sh
-PRODUCT_API_MODE=fixtures
-```
-
-To inspect the frontend without FastAPI or PostgreSQL:
-
-```sh
-cd frontend
-npm ci
 PRODUCT_API_MODE=fixtures npm run dev -- --hostname 127.0.0.1 --port 3001
 ```
 
-Open `http://127.0.0.1:3001/twins`. In fixture mode, sign-in explicitly offers “Continue local workspace”; logout and re-entry preserve that browser's saved sample state until the local process/session expires. This does not authenticate with Feishu.
+夹具模式使用预定的合成数据。对接真实服务时选择后端模式，使用服务端的 `API_BASE_URL`。生产部署禁用本地夹具访问。完成后可用 `docker compose stop postgres` 停止本地数据库并保留数据卷。
 
-The default is backend mode. It sends requests to the server-side `API_BASE_URL` and does not fall back to fixtures when that backend is unavailable:
-
-```sh
-PRODUCT_API_MODE=backend
-API_BASE_URL=http://127.0.0.1:8000
-```
-
-Fixture mode is blocked on Vercel. Its predefined parse, research and job outputs are local fixture values with synthetic provenance; they are not live provider results, an AI verification claim or proof that the backend contract is implemented. Keep those labels visible in the UI.
-
-## Local fixture and production boundary
-
-Local FastAPI fixture access requires `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true` and applies only to the seeded workspace on an isolated database. The frontend `PRODUCT_API_MODE=fixtures` setting is also development-only. Browser sessions use an HttpOnly cookie, workspace membership, and a CSRF token for writes. The local browser sign-in option requires `APP_ENV=local`, `LOCAL_FIXTURE_ACCESS=true`, loopback PostgreSQL, and `WEB_LOCAL_SIGN_IN=true` on the development frontend. Set `WEB_BASE_URL` to the exact frontend origin, including its port. Supabase bearer authentication remains available for API clients.
-
-For Feishu web sign-in, register `<WEB_BASE_URL>/api/v1/auth/feishu/callback` as a redirect URL in the Feishu app, enable the basic user profile scope (`contact:user.base:readonly`), and set `FEISHU_APP_ID`, `FEISHU_APP_SECRET`, `FEISHU_WORKSPACE_ID` and `FEISHU_USER_BINDINGS` on the backend. Each allowed Feishu Open ID must be bound to an existing member in that workspace. The bot uses its separate chat and user checks. See the [Feishu runbook](docs/feishu-runbook.md).
-
-The backend supports Supabase PostgreSQL, Auth and private Storage. Hosted deployments use `APP_ENV=production` and `LOCAL_FIXTURE_ACCESS=false`. The web app uses the implemented session, deal and company APIs with PostgreSQL. The shared company knowledge and settings screens show persisted or configured data. Shared product document intake and changes to Feishu resources or team members are still fixture-only.
-
-## Contract workflow
-
-For parallel frontend/backend work, start with [docs/api-contract.md](docs/api-contract.md): exact proposed routes, requests, responses, errors and [typed JSON mock examples](docs/api-examples/). Use [docs/schema.md](docs/schema.md) for entity meanings, relationships and state invariants. These drafts separate agreed product direction from contract proposals awaiting teammate review; they do not claim new endpoints are implemented. The preserved implementation plan remains historical where newer documents record changed product decisions.
-
-FastAPI public models are the source for the implemented API in [OpenAPI](contracts/openapi.json). Use it for case, evidence, research and scenario endpoints. The frontend MVP also has a proposed contract for shared knowledge and team management, with separate JSON examples in `docs/api-examples/`.
+### 验证与接口契约
 
 ```sh
-cd backend
-uv run python ../scripts/export_contract.py
-uv run python ../scripts/export_contract.py --check
-cd ../frontend
-npm run generate:api
-npm run check:api
-```
-
-Review model changes together with generated OpenAPI, TypeScript and fixtures. Run the contract and generated-type checks above manually to catch drift. Never add a separate frontend readiness evaluator or present a hypothetical change as saved case state.
-
-No original reference JSON or research report was present in the cloned repository. Bootstrap fixtures explicitly use synthetic source data, including the 600-unit portfolio and 700-unit quantity comparison. Tender applicability and lot mapping remain unresolved; screening is unavailable. The preserved [implementation plan](docs/implementation-plan.md) describes later work, and [milestone scope](docs/phase-a-scope.md) records the publication checkpoint.
-
-## Verification
-
-Backend checks (with the local database running):
-
-```sh
+# 后端，先启动本地测试数据库
 cd backend
 uv run ruff check . ../scripts
 uv run ruff format --check . ../scripts
@@ -132,38 +170,38 @@ uv run --locked --extra feishu-worker pytest
 uv run python ../scripts/export_contract.py --check
 ```
 
-Frontend checks:
-
 ```sh
+# 从仓库根目录执行前端检查
 cd frontend
 npm run check:api
 npm run lint
 npm run typecheck
-npm run build
-```
-
-The focused frontend browser checks use the local fixture API and the frontend production build. They start their own frontend server on port 3002; neither PostgreSQL nor FastAPI is required. They cover evidence upload/review with an isolated finding update, plus company/deal navigation, scoped shared sources, mobile settings, API error recovery, empty search and extension-compatible hydration:
-
-```sh
-cd frontend
 npx playwright install chromium
 npm run build
 npm run test:e2e
 ```
 
-Run checks relevant to the change. Use full-stack integration tests when cross-service behavior changes or at integration milestones. Automated CI is removed for the foreseeable future by the owner’s decision on 2026-11-18; reintroduce it only when the owner requests it. Local evidence and unverified hosted integrations are recorded in `docs/phase-a-verification.md`. The owner’s current decision supersedes CI requirements in the preserved implementation plan.
+修改 FastAPI 公开模型时，在 `backend/` 执行 `uv run python ../scripts/export_contract.py`，再在 `frontend/` 执行 `npm run generate:api`。跨服务回归可从仓库根目录运行 `bash frontend/tests/live/run.sh`，测试需有 PostgreSQL 客户端和 Playwright Chromium。
 
-## Shutdown and next milestone
+## 仓库导览与部署
 
-Stop the dev servers with Ctrl-C and stop only this project's database with `docker compose stop postgres`. Keep the volume for later work.
+| 目录或配置 | 内容 |
+| --- | --- |
+| [`frontend/`](frontend/) | 网页界面、API 客户端与浏览器测试 |
+| [`backend/`](backend/) | FastAPI、业务服务、智能体集成、数据库迁移和测试 |
+| [`contracts/`](contracts/) | 从后端生成的 OpenAPI，作为已实现接口的参考 |
+| [`scripts/`](scripts/) | 样例初始化、演练材料生成、契约工具 |
+| [`docs/`](docs/) | 演示手册、操作手册、数据说明与历史设计记录 |
+| [`vercel.json`](vercel.json) | Web、API、飞书后台进程、路由与定时复核配置 |
 
-The live browser regression runs against its own PostgreSQL cluster and exercises the Next.js proxy with FastAPI. With the PostgreSQL client tools and Playwright Chromium installed, run `bash frontend/tests/live/run.sh` from the repository root.
+Vercel 项目以仓库根目录为构建入口，静态和动态页面由 Web 服务提供。Web 通过内部绑定访问 API。生产环境设置 `APP_ENV=production`、`LOCAL_FIXTURE_ACCESS=false`、`PRODUCT_API_MODE=backend`，并配置正式站点的 `WEB_BASE_URL`。先为目标数据库应用迁移，再检查登录、PDF 预览和团队审批。飞书回调、SDK 长连接、机器人身份绑定和日历权限见 [飞书运行手册](docs/feishu-runbook.md)。数据库密码、服务密钥与团队成员绑定由部署环境管理。
 
-## Deploy together on Vercel
+本地运行以仓库代码和 [生成的 API 契约](contracts/openapi.json) 为准。参赛演示入口指向线上版本。规划文档保留了项目早期的范围与决策，阅读时可对照对应版本。
 
-1. Import the GitHub repository into one new Vercel project. Select `main` as the production branch and leave **Root Directory** at the repository root. The root [`vercel.json`](vercel.json) declares the Next.js and FastAPI services and supplies `API_BASE_URL` to Next.js through an internal binding. [Vercel Services guide](https://vercel.com/kb/guide/vercel-services)
-2. Copy the existing API project's production environment variables into the new project. Set `APP_ENV=production`, `LOCAL_FIXTURE_ACCESS=false`, `PRODUCT_API_MODE=backend`, and `WEB_BASE_URL` to the new website origin. Vercel supplies the internal `API_BASE_URL` at runtime. The existing database and private evidence bucket can be reused with the same settings. For a fresh database, apply the migrations before testing.
-3. Add `<WEB_BASE_URL>/api/v1/auth/feishu/callback` to the approved OAuth redirect URLs in Feishu. If the bot uses HTTP callbacks, update its Events and Cards URLs to `/integrations/feishu/events` and `/integrations/feishu/cards` on the new origin when switching over. Set the inbox worker's `WEB_BASE_URL` to the new website at the same time so chat links open the new site. [Feishu runbook](docs/feishu-runbook.md)
-4. Verify Feishu sign-in, opening a Twin, and reviewing a PDF on the new deployment. The root config schedules `/api/cron/recheck` at 01:15 UTC every day. While both deployments share a database, keep cron active in only one project. [Vercel cron management](https://vercel.com/docs/cron-jobs/manage-cron-jobs)
+## 后续方向
 
-The original two-project deployment builds from `frontend/` and `backend/` respectively. [Hosted workspace](https://living-deal-twin.vercel.app/sign-in) · [API readiness](https://living-deal-twin-api.vercel.app/readyz)
+- **持续监测与影响提醒**。将法规、买方动态和运输变化关联到受影响的商机，并提示需要重新核查的承诺。
+- **买方协作门户**。让授权的海外买方审阅报价、确认要求、交换文件并查看交付进度，将回复接入同一商机。
+- **售后与复购**。将服务请求、保修记录和备件报价关联到原始订单，复用已经确认的要求。
+
+更多操作步骤、典型异常和材料清单见 [演示手册](docs/demo-walkthroughs.md)。完整参赛叙事、产品截图与视频入口见 [知乎黑客松作品页](https://www.zhihu.com/hackathon/project/90290?activity_code=zhihu_hackathon_2026_p3)。
