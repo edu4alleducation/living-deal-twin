@@ -513,8 +513,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }} /> : null;
   const replying = busy || Boolean(feed?.items.some(item =>
     item.pending && item.details?.action !== "recovery_research"));
-  const showQuickQuestions = Boolean(quickQuestionsOpen && dealId && threadId && !reportDelay
-    && !draft && !replying && !recording && !hasAttachments);
+  const quickQuestionsAvailable = Boolean(!reportDelay && (dealId ? threadId : guest));
+  const showQuickQuestions = quickQuestionsOpen && quickQuestionsAvailable
+    && !draft && !replying && !recording && !hasAttachments;
+  const quickQuestionGroups = dealId
+    ? [{ title: "当前商机", questions: dealQuestions }, { title: stageQuestions[promptStage].title, questions: contextualQuestions }]
+    : [{ title: "快捷提问", questions: [NEW_DEAL_PROMPT, "帮我核对出口合规要求。", "今天有哪些待办？"] }];
   const fresh = !dealId && !savedId;
   const tradeReviewForm = dealId && delivery && threadId && !reportDelay && registrationDocument && tradeReview && canReviewTrade && (
     <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}
@@ -1202,13 +1206,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }}>取消报告</button>
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器" onClick={event => {
-      if (guest || (event.target !== event.currentTarget && event.target !== composerControls.current)) return;
+      if (event.target !== event.currentTarget && event.target !== composerControls.current) return;
       messageInput.current?.focus({ preventScroll: true });
       setQuickQuestionsOpen(!draft);
     }}>
       {!inlineWorkflow && selectedTaskPanel}
-      <form ref={composerControls} className={styles.messageForm} data-quick-questions={Boolean(dealId && !reportDelay) || undefined}
-        onSubmit={event => { event.preventDefault(); void send(); }}
+      <form ref={composerControls} className={styles.messageForm} data-quick-questions={(guest || Boolean(dealId)) && !reportDelay || undefined}
+        onSubmit={event => { event.preventDefault(); if (!guest) void send(); }}
         onBlur={event => {
           if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setQuickQuestionsOpen(false);
         }}
@@ -1244,21 +1248,21 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         }} />
         <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
           disabled={guest || busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
-        <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={guest || busy}
+        <textarea ref={messageInput} placeholder={guest ? "输入消息，登录后可发送" : reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
           aria-describedby={task && threadId && !reportDelay && !guidanceInPane ? taskGuidanceId : undefined}
           aria-controls={showQuickQuestions ? quickQuestionsId : undefined}
           onKeyUp={event => { if (event.key === "Tab" && !draft) setQuickQuestionsOpen(true); }}
+          onFocus={guest ? () => setQuickQuestionsOpen(!draft) : undefined}
           onClick={() => setQuickQuestionsOpen(!draft)}
           onChange={event => { request.current = null; setQuickQuestionsOpen(false); setDraft(event.target.value); }}
           onKeyDown={event => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
               event.preventDefault();
-              void send();
+              if (!guest) void send();
             }
           }} />
         {showQuickQuestions && <div id={quickQuestionsId} className={styles.quickMenu} role="group" aria-label="快捷提问选项">
-          {[{ title: "当前商机", questions: dealQuestions },
-            { title: stageQuestions[promptStage].title, questions: contextualQuestions }].map(group =>
+          {quickQuestionGroups.map(group =>
             <div key={group.title}>
               <p>{group.title}</p>
               {group.questions.map(question => <button type="button" key={question}
@@ -1266,7 +1270,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                 onClick={() => {
                   messageInput.current?.focus({ preventScroll: true });
                   setQuickQuestionsOpen(false);
-                  void send(question, true);
+                  if (guest) setDraft(question);
+                  else void send(question, true);
                 }}>{question}</button>)}
             </div>)}
         </div>}
@@ -1276,7 +1281,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               {recording ? <rect x="6" y="6" width="12" height="12" rx="2" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></>}
             </svg>
           </button>
-          : <button type="submit" aria-label="发送" disabled={busy || (!threadId && !fresh)}>
+          : <button type="submit" aria-label="发送" disabled={guest || busy || (!threadId && !fresh)}>
             <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M12 20V4m-6.2 6.2L12 4l6.2 6.2" />
             </svg>

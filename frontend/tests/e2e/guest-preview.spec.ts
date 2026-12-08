@@ -2,21 +2,40 @@ import { expect, test } from "@playwright/test";
 
 test("guest preview uses the workspace and opens seeded cases in read-only mode", async ({ page, context }) => {
   const workspaceApiRequests: string[] = [];
+  const guestWrites: string[] = [];
   page.on("request", request => {
-    if (new URL(request.url()).pathname.startsWith("/api/")) workspaceApiRequests.push(request.url());
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith("/api/")) workspaceApiRequests.push(path);
+    if (path.startsWith("/preview/data/") && request.method() !== "GET") guestWrites.push(path);
   });
 
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "免登录预览" }).click();
   await expect(page.getByRole("navigation", { name: "主导航" })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeEditable();
   await expect(page.getByRole("button", { name: "添加 PDF" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "麦克风" })).toBeDisabled();
+  const draft = page.getByRole("textbox", { name: "输入消息" });
+  await draft.click();
+  const suggestions = page.getByRole("group", { name: "快捷提问选项" });
+  const suggestion = suggestions.getByRole("button").first();
+  const prompt = (await suggestion.textContent())!;
+  await suggestion.click();
+  await expect(draft).toHaveValue(prompt);
+  await expect(page.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
+  await draft.fill("访客试写");
+  await draft.press("Enter");
+  await expect(draft).toHaveValue("访客试写");
+  await expect(page.locator('[aria-label="聊天记录"]').getByText("访客试写", { exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "对话", exact: true }).click();
   await page.getByRole("button", { name: /勒阿弗尔罐区柴油消防泵交付/ }).click();
   await expect(page.getByRole("button", { name: "开启新对话" })).toBeDisabled();
   await expect(page.getByRole("complementary", { name: "商机详情" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeEditable();
+  await draft.click();
+  await expect(suggestions.getByRole("button", { name: "预计什么时候到货？" })).toBeVisible();
+  await draft.press("Escape");
   await page.getByRole("button", { name: "买方确认", exact: true }).click();
   await expect(page.getByRole("heading", { name: "接受摘要" })).toBeVisible();
   await expect(page.getByRole("img", { name: "买方确认原件第 1 页" })).toBeVisible();
@@ -30,6 +49,7 @@ test("guest preview uses the workspace and opens seeded cases in read-only mode"
   await expect(page).toHaveURL(/\/sign-in$/);
   expect(await context.cookies()).toEqual([]);
   expect(workspaceApiRequests).toEqual([]);
+  expect(guestWrites).toEqual([]);
 });
 
 test("guest data only allows reads of the seven seeded cases", async ({ request }) => {
@@ -107,7 +127,7 @@ test("phone case toolbar opens the full details and returns to the same chat", a
   await details.getByRole("button", { name: "关闭商机概览" }).click();
   await expect(details).toHaveCount(0);
   await expect(openDetails).toBeFocused();
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeEditable();
   await openDetails.click();
   await expect(stages.getByRole("button", { name: "买方确认" })).toHaveAttribute("aria-current", "step");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
