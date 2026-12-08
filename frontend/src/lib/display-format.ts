@@ -47,6 +47,11 @@ export function regionCode(value: string | null | undefined) {
         if (name) regionAliases.set(name.toUpperCase(), code);
       }
     }
+    for (const code of Object.keys(regionNames)) {
+      for (const name of [chinese.of(code), english.of(code), regionNames[code]]) {
+        if (name) regionAliases.set(name.toUpperCase(), code);
+      }
+    }
     for (const alias of ["Mainland China", "China Mainland", "People's Republic of China", "PRC", "中华人民共和国"]) {
       regionAliases.set(alias.toUpperCase(), "CN");
     }

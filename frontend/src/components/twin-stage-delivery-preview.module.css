@@ -1596,3 +1596,8 @@
 .inspectionChecklist a { display: inline-block; margin: 4px 0 0 24px; }
 
 .inspectionItemTitle { display: block; margin-bottom: 2px; color: #e4edf6; }
+
+@media (max-width: 550px) {
+  .milestoneTime { font-size: .75rem; font-variant-numeric: tabular-nums; }
+  .milestoneTime span { display: block; }
+}

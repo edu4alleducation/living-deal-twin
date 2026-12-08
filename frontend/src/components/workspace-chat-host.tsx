@@ -3,6 +3,7 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
+import { workspaceHref } from "@/lib/guest-preview";
 import styles from "./workspace-chat.module.css";
 
 const WorkspaceConversation = dynamic(() => import("./workspace-chat").then(module => module.Conversation));
@@ -13,7 +14,7 @@ export function useWorkspaceChat() { return useContext(Chat).launch; }
 export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const dealId = /^\/twins\/([0-9a-f-]{36})$/i.exec(pathname)?.[1] ?? null;
+  const dealId = /^\/(?:preview\/)?twins\/([0-9a-f-]{36})$/i.exec(pathname)?.[1] ?? null;
   const [open, setOpen] = useState(false);
   const launchFocus = useRef<HTMLElement | null>(null);
 
@@ -21,7 +22,7 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
 
   function launch(release?: number) {
     if (!dealId) {
-      router.push("/");
+      router.push(workspaceHref("/"));
       return;
     }
     launchFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -43,9 +44,9 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
         <strong>问这笔商机</strong>
         <button type="button" aria-label="关闭聊天" onClick={close}>×</button>
       </header>
-      <WorkspaceConversation key={dealId} dealId={dealId} initialDeliveryRelease={initialRelease} onOpenDeal={id => router.push(`/twins/${id}`)}
-        onViewDeal={(section, findingId) => router.push(`/twins/${dealId}${
-          findingId ? `?finding=${encodeURIComponent(findingId)}` : section ? "?view=delivery" : ""}`)} />
+      <WorkspaceConversation key={dealId} dealId={dealId} initialDeliveryRelease={initialRelease} onOpenDeal={id => router.push(workspaceHref(`/twins/${id}`))}
+        onViewDeal={(section, findingId) => router.push(workspaceHref(`/twins/${dealId}${
+          findingId ? `?finding=${encodeURIComponent(findingId)}` : section ? "?view=delivery" : ""}`))} />
     </aside>}
   </Chat.Provider>;
 }

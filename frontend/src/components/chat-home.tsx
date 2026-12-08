@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useHomeTasks } from "@/lib/home-overview";
 import { activeAgentChat, agentChatScope } from "@/lib/agent-chat-memory";
@@ -15,6 +15,7 @@ import { TemporaryComplianceChat } from "./temporary-compliance-chat";
 import { TwinDog } from "./twin-dog";
 import { chatWorkflowStage, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { Conversation } from "./workspace-chat";
+import { isGuestPreviewPath, workspaceHref } from "@/lib/guest-preview";
 import { Icon } from "./ui";
 import styles from "./chat-home.module.css";
 
@@ -69,14 +70,15 @@ const noSplit = () => false;
 
 function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workflowRelease }: { dealId: string | null; savedId?: string; inspectionReport: boolean; workflowStage?: ChatWorkflowStage; workflowRelease?: number }) {
   const router = useRouter();
+  const guest = isGuestPreviewPath(usePathname());
   const desktop = useSyncExternalStore(subscribeToSplit, getSplit, noSplit);
   const split = Boolean(dealId && desktop);
   const { session } = useSession();
   const memoryScope = session ? agentChatScope(session) : null;
   const restart = useCallback(() => {
     if (memoryScope) activeAgentChat.delete(memoryScope);
-    if (dealId || savedId) router.replace("/", { scroll: false });
-  }, [memoryScope, dealId, savedId, router]);
+    if (dealId || savedId) router.replace(workspaceHref("/", guest), { scroll: false });
+  }, [memoryScope, dealId, savedId, router, guest]);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const { tasks, retry } = useHomeTasks(refreshVersion);
   const errors = tasks?.errors ?? {};
@@ -84,6 +86,8 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   const scheduled = tasks?.deliveries.filter(event => event.status === "已排程" || event.status === "计划发运") ?? [];
   const drawer = useRef<HTMLDialogElement>(null);
   const taskToggle = useRef<HTMLButtonElement>(null);
+  const detailsToggle = useRef<HTMLButtonElement>(null);
+  const restoreDetailsFocus = useRef(false);
   const composer = useRef<HTMLDivElement>(null);
   const [newChatControl, setNewChatControl] = useState<HTMLDivElement | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -103,6 +107,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   const [deliveryRelease, setDeliveryRelease] = useState<{ dealId: string; number: number }>();
   const [overviewOpen, setOverviewOpen] = useState<DealPaneRequest | null>(null);
   const requestSequence = useRef(0);
+  const mobileDetailsOpen = !split && Boolean(overviewOpen && !overviewOpen.automatic);
   const details = useRef<HTMLDivElement>(null);
   const [workflowPending, setWorkflowPending] = useState(false);
   const [verificationReady, setVerificationReady] = useState(false);
@@ -204,7 +209,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
       if (savedId === id) {
         if (session) activeAgentChat.delete(agentChatScope(session));
         drawer.current?.close();
-        router.replace("/", { scroll: false });
+        router.replace(workspaceHref("/", guest), { scroll: false });
       } else {
         drawer.current?.querySelector<HTMLElement>("#home-chat-other-tab")?.focus();
       }
@@ -218,13 +223,13 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
   function openDeal(id: string) {
     drawer.current?.close();
     setIntake(undefined);
-    router.push(`/?deal=${encodeURIComponent(id)}`, { scroll: false });
+    router.push(workspaceHref(`/?deal=${encodeURIComponent(id)}`, guest), { scroll: false });
   }
 
   function openSaved(chat: SavedChat) {
     drawer.current?.close();
     setIntake(undefined);
-    router.push(`/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
+    router.push(workspaceHref(`/?chat=${encodeURIComponent(chat.id)}`, guest), { scroll: false });
   }
 
   const viewDeal = useCallback((section?: DealPaneRequest["section"], findingId?: string, task?: DealPaneRequest["task"]) => {
@@ -246,16 +251,24 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
       }
     }}>
     <header className={styles.toolbar} aria-label="首页对话工具栏">
-      {split ? <div className={styles.dealHeader}>
+      {dealId ? <div className={styles.dealHeader}>
         <div ref={setDealHeading} className={styles.dealHeading} />
-        <div ref={setDealTools} inert={drawerOpen} className={styles.dealTools} role="group" aria-label="商机操作" />
+        {split && <div ref={setDealTools} inert={drawerOpen} className={styles.dealTools} role="group" aria-label="商机操作" />}
       </div> : <div ref={setNewChatControl} />}
       <div className={styles.toolbarActions}>
-        {split && <div ref={setNewChatControl} />}
+        {guest && <span className={styles.guestStatus}>访客预览 · 只读</span>}
+        {dealId && <div className={styles.newChatSlot} ref={setNewChatControl} />}
+        {dealId && !split && <button ref={detailsToggle} type="button" className={styles.detailsToggle} aria-haspopup="dialog"
+          aria-expanded={mobileDetailsOpen} onClick={() => {
+            restoreDetailsFocus.current = true;
+            viewDeal();
+          }}>
+          商机详情<Icon name="chevron" size={15} />
+        </button>}
         <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
           aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
-          <Icon name="message" size={17} />对话
-          <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
+          <Icon name="message" size={17} /><span className={styles.taskLabel}>对话</span>
+          <span id="home-task-count" className={styles.taskCount} data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
             aria-label={`${taskCount} 项待办`}>{taskCount}</span>
         </button>
       </div>
@@ -277,7 +290,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
           onRestart={restart}
           onMutation={retry}
           onOpenDealChat={openDeal}
-          onOpenDeal={id => router.push(`/twins/${id}`)}
+          onOpenDeal={id => router.push(workspaceHref(`/twins/${id}`, guest))}
           onCompliance={file => setIntake({ file })}
           welcome={<div className={styles.welcome}>
             <div className={styles.mascot}>
@@ -396,10 +409,18 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
         setRenamed(chat);
         setChats(current => current?.map(item => item.id === chat.id ? { ...item, title: chat.title } : item) ?? null);
       }} />}
-    {!split && overviewOpen && dealId && <DealOverviewDialog key={overviewOpen.sequence} id={dealId} initialDelivery={Boolean(overviewOpen.section)}
-      initialChecklist={overviewOpen.section === "inspection"}
+    {mobileDetailsOpen && overviewOpen && dealId && <DealOverviewDialog key={guest ? dealId : overviewOpen.sequence} id={dealId}
+      request={guest || overviewOpen.section !== "delivery" ? overviewOpen : { ...overviewOpen, section: undefined }}
+      initialStage={guest ? (visibleStage?.dealId === dealId ? visibleStage.stage : workflowStage) : undefined}
       initialRelease={deliveryRelease?.dealId === dealId ? deliveryRelease.number : workflowRelease}
-      initialFinding={overviewOpen.findingId} onSelectRelease={number => setDeliveryRelease({ dealId, number })}
-      onClose={() => setOverviewOpen(null)} />}
+      onStageChange={showStage} onWorkflowPending={setWorkflowPending} incomingProof={buyerProof}
+      onSelectRelease={number => setDeliveryRelease({ dealId, number })}
+      onClose={() => {
+        setOverviewOpen(null);
+        if (restoreDetailsFocus.current) {
+          restoreDetailsFocus.current = false;
+          requestAnimationFrame(() => detailsToggle.current?.focus({ preventScroll: true }));
+        }
+      }} />}
   </div>;
 }

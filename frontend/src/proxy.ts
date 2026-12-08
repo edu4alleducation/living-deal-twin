@@ -81,6 +81,11 @@ async function checkSession(request: NextRequest): Promise<SessionCheck> {
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
+  if (pathname === "/preview" || pathname.startsWith("/preview/")) {
+    if (request.method === "GET" || request.method === "HEAD") return next();
+    return new NextResponse(null, { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+
   // These request classes are intentionally handled by their own route/static
   // handlers and must not be redirected by page authentication.
   if (

@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Link from "next/link";
+import Link from "@/components/workspace-link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { ComplianceLibrary } from "./library";

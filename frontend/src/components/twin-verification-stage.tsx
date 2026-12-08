@@ -125,7 +125,9 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
   const blocked = !data || !hasPermission || hasActiveJob || Boolean(data.blockers.length || data.screening_hold);
   const canViewQuote = signed && Boolean(data && !data.blockers.length && !data.screening_hold) && !hasActiveJob;
   const pendingForPanel = activePanel === "requirements" ? counts.pendingRequirements : activePanel === "risks" ? counts.pendingRisks : activePanel === "compliance" ? counts.pendingCompliance : 0;
-  const panelStatus = activePanel === "evidence" ? `${counts.sources} 个来源` : pendingForPanel > 0 ? `${pendingForPanel} 项待处理` : activePanel === "requirements" ? "已满足" : activePanel === "risks" ? "未见异常" : "已核对";
+  const hasRiskReferences = activePanel === "risks" &&
+    getAssessmentGroups(deal, data?.packet, "risks").all.some(row => row.display.state === "reference");
+  const panelStatus = activePanel === "evidence" ? `${counts.sources} 个来源` : pendingForPanel > 0 ? `${pendingForPanel} 项待处理` : activePanel === "requirements" ? "已满足" : activePanel === "risks" ? (hasRiskReferences ? "无待处理项" : "未见异常") : "已核对";
 
   async function verify() {
     if (canViewQuote) { onProceed(); return; }

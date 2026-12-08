@@ -1,5 +1,7 @@
 "use client";
 
+import { workspaceApiPath } from "@/lib/guest-preview";
+
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
 
 import { IssuedQuotePreview } from "./twin-stage-quote";
@@ -99,7 +101,7 @@ function documentFileName(document: { title: string; latest_version: { file_name
 }
 
 function documentHref(dealId: string, documentId: string) {
-  return `/api/v1/deals/${encodeURIComponent(dealId)}/documents/${encodeURIComponent(documentId)}/file`;
+  return workspaceApiPath(`/deals/${encodeURIComponent(dealId)}/documents/${encodeURIComponent(documentId)}/file`);
 }
 
 function formatRecordedAt(value: string) {
@@ -427,6 +429,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
     .map(document => ({ id: document.id, name: documentFileName(document), detail: "本商机文件 · 已审核" }));
   const order = liveData.record.order;
   const orderDocument = selectedDocumentFromDeal(deal, order?.confirmation_document_id);
+  const acceptedDocument = selectedDocumentFromDeal(deal, order?.signed_quotation_document_id) ?? orderDocument;
   const incomingDocument = incomingProof && deal.documents.find(document =>
     document.id === incomingProof.id && document.review_state !== "rejected");
   const fromFeishu: SelectedDocument | null = incomingDocument && incomingProof
@@ -629,7 +632,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
     <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
     {confirmationDocument?.acceptedOn === null && !date ? <p className={styles.documentHint} role="status">未能读取买方签署日期，可手动填写。</p> : null}
   </>;
-  const summary = <ConfirmationSummary dealId={deal.id} record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} />;
+  const summary = <ConfirmationSummary dealId={deal.id} record={{ date: order?.accepted_on ?? "", confirmationDocument: acceptedDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} />;
   if (guided) return <section className={styles.preview} data-chat aria-label="买方确认">
     <form id={`${formId}-form`} className={styles.guidedForm} onSubmit={event => void handleSubmit(event)}>
       <GuidedDealReply title={showSummary ? "买方已确认" : returnedProof ? "文件已退回，请上传更正件" : "请上传买方签署的文件"}
@@ -662,7 +665,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, quot
       </GuidedDealReply>}
     </form>
   </section>;
-  const previewDocument = showSummary ? orderDocument : confirmationDocument;
+  const previewDocument = showSummary ? acceptedDocument : confirmationDocument;
   return <section className={styles.preview} aria-labelledby={`${formId}-title`}>
     <h2 id={`${formId}-title`} className="sr-only">买方确认</h2>
     <form id={`${formId}-form`} className={styles.confirmationForm} onSubmit={event => void handleSubmit(event)}>

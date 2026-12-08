@@ -3,7 +3,7 @@
 import { SourceExcerpt } from "./source-excerpt";
 
 import Image from "next/image";
-import Link from "next/link";
+import Link from "./workspace-link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type RefObject } from "react";
 
 import { Dropdown } from "@/components/dropdown";

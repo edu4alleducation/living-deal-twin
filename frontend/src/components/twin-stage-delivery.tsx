@@ -1084,10 +1084,13 @@ export function TwinDeliveryStage({
       {(["inspection", "dispatch", "arrival"] as Milestone[]).map((milestone, index) => {
         const stateValue = milestoneState(milestone);
         const status = stateValue === "done" ? "已完成" : stateValue === "current" ? "进行中" : "待处理";
+        const timeLabel = stageTimes[milestone];
+        const dateAndTime = /^(\S+)\s+(.+)$/.exec(timeLabel);
         const content = <>
           <span className={styles.milestoneDot}>{stateValue === "done" ? <Icon name="check" size={11} /> : null}</span>
           <strong>{milestoneTitle(milestone)}</strong>
-          <small className={styles.milestoneTime}>{stageTimes[milestone]}</small>
+          <small className={styles.milestoneTime}>{dateAndTime
+            ? <>{dateAndTime[1]}{" "}<span>{dateAndTime[2]}</span></> : timeLabel}</small>
         </>;
         return <span className={styles.timelineItem} key={milestone}>
           {readOnly ? <span className={styles.milestone} data-state={stateValue}>{content}</span> : <button type="button" className={styles.milestone} data-state={stateValue} aria-label={`${milestoneTitle(milestone)}，${stageTimes[milestone]}，${status}`} aria-selected={inDrawer ? undefined : selectedMilestone === milestone} role={inDrawer ? undefined : "tab"}

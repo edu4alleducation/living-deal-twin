@@ -410,3 +410,29 @@
 .stageProgress svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 1.8; }
 .stageProgress circle:first-child { stroke: #3a5169; }
 .stageProgress circle:last-child { stroke: #81b2d4; stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
+
+.main[data-dialog] { padding: 0; }
+.main[data-dialog] > .heading { padding: .8rem 0 .65rem; margin-bottom: .65rem; }
+.main[data-dialog] .titleRow { gap: .4rem .65rem; }
+.main[data-dialog] .heading h1 { overflow-wrap: anywhere; }
+
+@media (max-width: 620px) {
+  .main[data-dialog] .heading h1 { font-size: 1.125rem; line-height: 1.4; }
+  .main[data-dialog] .stageLabel { display: none; }
+  .main[data-dialog] .headerBottom { gap: .55rem; }
+  .main[data-dialog] .stageNav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: .25rem;
+    width: 100%;
+  }
+  .main[data-dialog] .stageNavTarget { width: 100%; }
+  .main[data-dialog] .stageSeparator { display: none; }
+  .main[data-dialog] .stageStep {
+    min-height: 2.75rem;
+    padding: .25rem;
+    font-size: .8125rem;
+    text-align: center;
+    white-space: normal;
+  }
+}

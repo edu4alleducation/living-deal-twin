@@ -1,5 +1,7 @@
 "use client";
 
+import { guestPreviewActive, workspaceApiPath, workspaceHref } from "@/lib/guest-preview";
+
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
@@ -137,7 +139,7 @@ function ChatRequirementReview({ dealId, documents, requirement, busy, onReview 
     ? documents.find(document => document.latest_version.source_snapshot_id === snapshotId)?.id : undefined);
   const page = source?.page_index == null ? null : source.page_index + 1;
   const fileUrl = documentId
-    ? `/api/v1/deals/${dealId}/documents/${documentId}/file${page === null ? "" : `#page=${page}`}`
+    ? workspaceApiPath(`/deals/${dealId}/documents/${documentId}/file${page === null ? "" : `#page=${page}`}`)
     : null;
   return <>
     {fileUrl
@@ -167,7 +169,7 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onReject, 
   if (preview === undefined) return <p className={styles.taskGuidance} role="status">正在读取登记资料…</p>;
   const pages = Array.from(new Set([preview?.name_page_index, preview?.registration_page_index]
     .filter((index): index is number => typeof index === "number"))).sort((a, b) => a - b);
-  const fileUrl = `/api/v1/deals/${dealId}/documents/${documentId}/file`;
+  const fileUrl = workspaceApiPath(`/deals/${dealId}/documents/${documentId}/file`);
   return <>
     {preview?.buyer_name && <p className={styles.taskGuidance}>法定名称：{preview.buyer_name}</p>}
     {preview?.registration_number && <p className={styles.taskGuidance}>登记编号或 LEI：{preview.registration_number}</p>}
@@ -220,8 +222,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 }) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const { session, source } = useSession();
+  const guest = guestPreviewActive();
   const memoryScope = welcome && session ? agentChatScope(session) : null;
-  const routeHref = dealId ? `/?deal=${dealId}` : savedId ? `/?chat=${savedId}` : null;
+  const routeHref = dealId ? workspaceHref(`/?deal=${dealId}`, guest) : savedId ? workspaceHref(`/?chat=${savedId}`, guest) : null;
   const href = routeHref ?? (feed?.id ? `/?chat=${feed.id}` : null);
   const memoryKey = memoryScope && href ? `${memoryScope}:${href}` : null;
   const [resume] = useState(() => memoryKey ? agentChatPositions.get(memoryKey) : undefined);
@@ -379,7 +382,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     : [...new Set([deliveryPrompt, "预计什么时候到货？"])];
   const order = delivery?.record.order;
   const confirmationUrl = order?.confirmation_document_id && dealId
-    ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
+    ? workspaceApiPath(`/deals/${dealId}/documents/${order.confirmation_document_id}/file`)
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting"
     && item.details?.action !== "delivery_help" && typeof item.details?.delivery_help_position !== "number");
@@ -401,7 +404,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const externalQuoteId = delivery?.record.external_quote_document_id;
   const externalQuoteEvent = externalQuoteId && visibleItems?.findLast(item =>
     item.details?.delivery_event === "quote_issued" && item.details.quote_document_id === externalQuoteId);
-  const documentUrl = (id: string) => `/api/v1/deals/${dealId}/documents/${encodeURIComponent(id)}/file`;
+  const documentUrl = (id: string) => workspaceApiPath(`/deals/${dealId}/documents/${encodeURIComponent(id)}/file`);
   const buyerMilestone = order && <div className={styles.orderMilestone}>
     {order.accepted_on && <p>买方接受日期 · {order.accepted_on}</p>}
     <p>登记时间 · {buyerRecordedTime.format(new Date(order.at))}（北京时间）</p>
@@ -516,7 +519,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const tradeReviewForm = dealId && delivery && threadId && !reportDelay && registrationDocument && tradeReview && canReviewTrade && (
     <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}
       revision={delivery.revision} canUpload={false} canReview inline
-      onEvidence={id => window.open(`/api/v1/deals/${dealId}/documents/${id}/file`, "_blank", "noopener,noreferrer")}
+      onEvidence={id => window.open(workspaceApiPath(`/deals/${dealId}/documents/${id}/file`), "_blank", "noopener,noreferrer")}
       onChange={updated => {
         setDelivery(updated);
         setTask("");
@@ -650,7 +653,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   useEffect(() => {
     let current = true;
     if (dealId || savedId) {
-      void (savedId ? productApi.reopenChat(savedId) : productApi.openConversation(dealId))
+      void (guest ? productApi.getConversation(savedId ?? dealId!) : savedId ? productApi.reopenChat(savedId) : productApi.openConversation(dealId))
         .then(result => { if (current) { setFeed(result); setError(""); } })
         .catch(reason => {
           if (!current) return;
@@ -684,7 +687,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         speech.current.abort();
       }
     };
-  }, [dealId, savedId, openingAttempt, memoryScope, routeHref, onRestart]);
+  }, [dealId, savedId, openingAttempt, memoryScope, routeHref, onRestart, guest]);
 
   useEffect(() => {
     if (!threadId || busy) return;
@@ -747,7 +750,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }, [feed, replying, resume, inlineWorkflow, pinnedDetails, showWorkflowReply]);
 
   async function send(prompt?: string, quickQuestion = false) {
-    if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
+    if (guest || (!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
     if (reportDelay && hasAttachments) {
       setError("请移除附件，再用文字说明验收员无法到场的情况。");
       return;
@@ -865,7 +868,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }
 
   async function choose(position: number, choice: ReplyChoice) {
-    if (!threadId || replying || recording || reportDelay || visibleItems?.at(-1)?.position !== position) return;
+    if (guest || !threadId || replying || recording || reportDelay || visibleItems?.at(-1)?.position !== position) return;
     if (choice.kind === "delivery" && !dealId) return;
     setBusy(true);
     setError("");
@@ -1000,12 +1003,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 
   return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
     {!empty && newChatControl && createPortal(
-      <button className={styles.newChat} type="button" onClick={restart} disabled={busy || recording}>
-        <Icon name="plus" size={16} />开启新对话
+      <button className={styles.newChat} type="button" aria-label="开启新对话" onClick={restart} disabled={guest || busy || recording}>
+        <Icon name="plus" size={16} /><span>开启新对话</span>
       </button>,
       newChatControl,
     )}
-    {pinnedDetails && dealHeadingTarget && createPortal(<>
+    {dealId && dealHeadingTarget && createPortal(<>
       {dealIdentity?.market && <span className={styles.chatMarket}>
         <span aria-hidden="true">{regionFlag(dealIdentity.market)}</span>{regionLabel(dealIdentity.market)}
       </span>}
@@ -1013,7 +1016,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         {dealIdentity?.company && <> · {dealIdentity.company}</>}
       </strong>
     </>, dealHeadingTarget)}
-    {!pinnedDetails && (!empty || dealId) && <div className={styles.scope}>
+    {!pinnedDetails && (!dealId || !dealHeadingTarget) && (!empty || dealId) && <div className={styles.scope}>
       <span className={styles.scopeName}>
         {dealId ? <strong className={styles.dealScopeTitle}>{dealIdentity?.title || "当前商机"}
           {dealIdentity?.company && <> · {dealIdentity.company}</>}
@@ -1021,14 +1024,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
           aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="pencil" size={15} /></button> : null}
       </span>
-      {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
     </div>}
     {home && empty && welcome}
     {order && !pinnedDetails && <div className={styles.orderAcceptance}>
       <span>{order.accepted_on ? `买方接受 · ${order.accepted_on}`
         : `已登记买方接受 · ${buyerRecordedTime.format(new Date(order.at))}（北京时间）`}</span>
       {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">查看采购确认</a>}
-      {order.quotation_document_id && dealId && <a href={`/api/v1/deals/${dealId}/documents/${order.quotation_document_id}/file`}
+      {order.quotation_document_id && dealId && <a href={workspaceApiPath(`/deals/${dealId}/documents/${order.quotation_document_id}/file`)}
         target="_blank" rel="noreferrer">查看已接受的报价</a>}
     </div>}
     {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}
@@ -1043,7 +1045,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const assistant = item.role === "assistant";
         const filename = typeof item.details?.filename === "string" ? item.details.filename : null;
         const attachmentUrl = !assistant && item.channel === "web" &&
-          `/api/v1/chat/conversations/${feed.id}/attachments/${item.position}/file`;
+          workspaceApiPath(`/chat/conversations/${feed.id}/attachments/${item.position}/file`);
         const attachmentPosition = item.details?.attachment_position;
         const confirmEnquiry = !dealId && threadId && item.details?.intake_confirmation === true
           && typeof attachmentPosition === "number";
@@ -1068,7 +1070,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const preparationMode = (item.details?.delivery_preparation as { mode?: string } | undefined)?.mode;
         const quickTarget = item.details?.quick_section === "inspection" || preparationMode === "inspection" ? "inspection"
           : item.details?.quick_section === "delivery" || preparationMode === "dispatch" ? "delivery" : undefined;
-        const instruction = pinnedDetails && assistant && onOpenInstruction ? instructionStage(item.details) : undefined;
+        const instruction = assistant && onOpenInstruction ? instructionStage(item.details) : undefined;
         const quoteReference = item.details?.quote_preview === true ? item.details?.quote_reference : null;
         const completeInstruction = instruction === "quote" ? quoteReference
           ? issuedQuotes.some(quote => quote.reference === quoteReference) : Boolean(delivery?.record.quote || order)
@@ -1100,7 +1102,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                   return;
                 }
                 request.current = null;
-                if (pinnedDetails && onViewDeal) {
+                if (onViewDeal && (pinnedDetails || guest)) {
                   setTask("");
                   setTaskReveal({ label: selected, forUpload: true });
                 } else {
@@ -1145,7 +1147,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             })}
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               !(inlineWorkflow && deliveryRevision !== undefined) &&
-              <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
+              <ReplyChoices details={item.details} disabled={guest || replying || recording} delivery={Boolean(dealId)}
                 onChoose={choice => { void choose(item.position, choice); }} />}
             {typeof item.details?.assessment_file_id === "string" &&
               <ChatEnquiryReview fileId={item.details.assessment_file_id} onApproved={id => {
@@ -1200,7 +1202,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }}>取消报告</button>
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器" onClick={event => {
-      if (event.target !== event.currentTarget && event.target !== composerControls.current) return;
+      if (guest || (event.target !== event.currentTarget && event.target !== composerControls.current)) return;
       messageInput.current?.focus({ preventScroll: true });
       setQuickQuestionsOpen(!draft);
     }}>
@@ -1225,7 +1227,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </div>)}
           {attachments.length > 1 && task && <small>多份 PDF 将分别核验。指定待处理事项时，请保留一份附件。</small>}
         </div>}
-        <input hidden ref={upload} type="file" accept=".pdf,application/pdf" multiple={Boolean(dealId)} onChange={event => {
+        <input hidden disabled={guest} ref={upload} type="file" accept=".pdf,application/pdf" multiple={Boolean(dealId)} onChange={event => {
           const selected = Array.from(event.target.files ?? []);
           event.target.value = "";
           if (!selected.length) return;
@@ -1241,8 +1243,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             : additions.length !== valid.length ? "每次最多发送 40 份 PDF。" : "");
         }} />
         <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
-          disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
-        <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
+          disabled={guest || busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
+        <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={guest || busy}
           aria-describedby={task && threadId && !reportDelay && !guidanceInPane ? taskGuidanceId : undefined}
           aria-controls={showQuickQuestions ? quickQuestionsId : undefined}
           onKeyUp={event => { if (event.key === "Tab" && !draft) setQuickQuestionsOpen(true); }}
@@ -1269,7 +1271,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             </div>)}
         </div>}
         {recording || !sendable
-          ? <button type="button" aria-label={recording ? "停止录音" : "麦克风"} onClick={dictate} disabled={busy}>
+          ? <button type="button" aria-label={recording ? "停止录音" : "麦克风"} onClick={dictate} disabled={guest || busy}>
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
               {recording ? <rect x="6" y="6" width="12" height="12" rx="2" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></>}
             </svg>
@@ -1281,7 +1283,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </button>}
       </form>
     </div>
-    {dealId && !reportDelay && (inlineWorkflow ? !pinnedDetails : shortcut) && <div className={styles.shortcuts} aria-label={inlineWorkflow ? "商机对话导航" : undefined}>
+    {!guest && dealId && !reportDelay && (inlineWorkflow ? !pinnedDetails : shortcut) && <div className={styles.shortcuts} aria-label={inlineWorkflow ? "商机对话导航" : undefined}>
       {shortcut && <button type="button" disabled={replying || recording || hasAttachments ||
           Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
           if (draft !== shortcut || task) request.current = null;
@@ -1292,7 +1294,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       {inlineWorkflow && !pinnedDetails && <span className={styles.workflowLinks} ref={setWorkflowFooter} />}
     </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
-      <button type="button" disabled={replying || recording} onClick={() => {
+      <button type="button" disabled={guest || replying || recording} onClick={() => {
         const details = draft.trim();
         const prompt = details.startsWith(NEW_DEAL_PROMPT) ? details
           : details ? `${NEW_DEAL_PROMPT}\n${details}` : NEW_DEAL_PROMPT;
@@ -1301,7 +1303,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         void send(prompt);
         messageInput.current?.focus();
       }}>新建商机</button>
-      <button type="button" disabled={busy} onClick={() => onCompliance?.()}>上传合规资料</button>
+      <button type="button" disabled={guest || busy} onClick={() => onCompliance?.()}>上传合规资料</button>
     </div>}
   </div>;
 }

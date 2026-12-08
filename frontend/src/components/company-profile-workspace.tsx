@@ -2,7 +2,7 @@
 
 import { SourceExcerpt } from "./source-excerpt";
 
-import Link from "next/link";
+import Link from "./workspace-link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CollectionPagination } from "@/components/collection-pagination";

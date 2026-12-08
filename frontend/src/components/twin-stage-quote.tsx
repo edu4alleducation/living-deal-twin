@@ -1,5 +1,7 @@
 "use client";
 
+import { guestPreviewActive, workspaceApiPath } from "@/lib/guest-preview";
+
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { GuidedDealReply } from "./guided-deal-reply";
@@ -148,7 +150,7 @@ function dateLabel(value: string | null | undefined) {
 }
 
 function documentHref(dealId: string, documentId: string) {
-  return `/api/v1/deals/${encodeURIComponent(dealId)}/documents/${encodeURIComponent(documentId)}/file`;
+  return workspaceApiPath(`/deals/${encodeURIComponent(dealId)}/documents/${encodeURIComponent(documentId)}/file`);
 }
 
 function apiMessage(error: unknown, fallback: string) {
@@ -174,8 +176,8 @@ function parseLayout(value: unknown, fallbackReference: string): QuoteLayout {
 
 async function fetchQuoteLayout(dealId: string, language: string, documentId?: string, signal?: AbortSignal) {
   const query = documentId ? `?document_id=${encodeURIComponent(documentId)}` : "";
-  const response = await fetch(`/api/v1/deals/${encodeURIComponent(dealId)}/seller-quote/preview-layout/${encodeURIComponent(language)}${query}`, {
-    credentials: "same-origin",
+  const response = await fetch(workspaceApiPath(`/deals/${encodeURIComponent(dealId)}/seller-quote/preview-layout/${encodeURIComponent(language)}${query}`), {
+    credentials: guestPreviewActive() ? "omit" : "same-origin",
     cache: "no-store",
     headers: { Accept: "application/json" },
     signal,

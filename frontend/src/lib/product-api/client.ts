@@ -1,3 +1,4 @@
+import { guestPreviewActive, workspaceApiPath } from "@/lib/guest-preview";
 import type { CompanyFileCategory, FileTarget, SavedChat, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "./workspace-files";
 import { defaultReadPolicy, readCache, readKey } from "./read-cache";
 import type { components } from "@/lib/generated/api";
@@ -36,6 +37,10 @@ function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     return pending;
 }
 async function performRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const guest = guestPreviewActive();
+    if (guest && !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase())) {
+        throw new ApiError(405, "guest_read_only", "访客预览为只读。");
+    }
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
     if (typeof init.body === 'string')
@@ -54,7 +59,7 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
     const evaluatesWorkspacePdf = method === "POST" && (path === "/files" || path.startsWith("/workspace/records/"));
     const responseTimeoutMs = ["GET", "HEAD"].includes(method) || evaluatesWorkspacePdf ? readResponseTimeoutMs : mutationResponseTimeoutMs;
     try {
-        response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: init.signal ?? AbortSignal.timeout(responseTimeoutMs) });
+        response = await fetch(workspaceApiPath(path), { ...init, headers, credentials: guest ? 'omit' : 'same-origin', cache: 'no-store', signal: init.signal ?? AbortSignal.timeout(responseTimeoutMs) });
     }
     catch {
         throw new ApiError(0, 'network_unavailable', '暂时无法连接业务服务，请重试。');
@@ -149,8 +154,8 @@ const uncachedProductApi = {
     async readWorkspacePdf(file: Pick<WorkspaceFile, "id" | "filename">): Promise<File> {
         let response: Response;
         try {
-            response = await fetch(`/api/v1/files/${id(file.id)}/download`, {
-                credentials: "same-origin", cache: "no-store", headers: { Accept: "application/pdf" },
+            response = await fetch(workspaceApiPath(`/files/${id(file.id)}/download`), {
+                credentials: guestPreviewActive() ? "omit" : "same-origin", cache: "no-store", headers: { Accept: "application/pdf" },
                 signal: AbortSignal.timeout(readResponseTimeoutMs),
             });
         } catch {
@@ -599,7 +604,7 @@ const uncachedProductApi = {
     },
     async getFile(versionId: string, dealId?: string): Promise<FileAccess> {
         if (dealId && await inBackendMode()) {
-            return { url: `/api/v1/deals/${id(dealId)}/documents/${id(versionId)}/file`, expires_at: null, file_name: "", content_type: "application/pdf" };
+            return { url: workspaceApiPath(`/deals/${id(dealId)}/documents/${id(versionId)}/file`), expires_at: null, file_name: "", content_type: "application/pdf" };
         }
         return request<FileAccess>(`/document-versions/${id(versionId)}/file`);
     },

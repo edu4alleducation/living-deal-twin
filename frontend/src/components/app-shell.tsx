@@ -3,12 +3,13 @@
 import { activeAgentChat, agentChatScope } from "@/lib/agent-chat-memory";
 
 import Image from "next/image";
-import Link from "next/link";
+import Link from "./workspace-link";
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { ApiError, getApiSource, productApi } from "@/lib/product-api/client";
 import { getReadCacheScope, subscribeReadCacheScope } from "@/lib/product-api/read-cache";
+import { isGuestPreviewPath, workspaceHref } from "@/lib/guest-preview";
 import type { Session } from "@/lib/product-api/types";
 import { Button, Icon } from "@/components/ui";
 import { FeishuNavbar } from "./feishu-navbar";
@@ -124,6 +125,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
   const cacheScope = useSyncExternalStore(subscribeReadCacheScope, getReadCacheScope, () => null);
   const [identityLost, setIdentityLost] = useState(false);
   const pathname = usePathname();
+  const guest = isGuestPreviewPath(pathname);
   const router = useRouter();
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -289,7 +291,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
             const previous = state.session && activeAgentChat.get(agentChatScope(state.session));
             if (previous) {
               event.preventDefault();
-              router.push(previous, { scroll: false });
+              router.push(workspaceHref(previous, guest), { scroll: false });
             } else resetHome();
           }}>
             <Image src="/artwork/navbar-dog-front-144.webp" width={48} height={48} alt="" unoptimized />
@@ -302,8 +304,8 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
             })}
           </nav>
           <div className="rail-account" ref={menuRef}>
-            {state.session && state.source === "backend" && <FeishuNavbar role={state.session.role} />}
-            {state.session ? <>
+            {!guest && state.session && state.source === "backend" && <FeishuNavbar role={state.session.role} />}
+            {guest ? <a href="/sign-in" className="rail-avatar !text-xs" aria-label="登录" title="登录">登录</a> : state.session ? <>
               <button ref={menuButtonRef} type="button" className="rail-avatar" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen(open => !open)}>{state.session.user.display_name.slice(0,1)}</button>
               <div id="workspace-user-menu" role="menu" aria-label="用户菜单" data-open={menuOpen} aria-hidden={!menuOpen} inert={!menuOpen} className="motion-menu workspace-account-menu">
                 <div className="account-identity"><p>{state.session.user.display_name}</p><p>{state.session.workspace.name}</p></div>

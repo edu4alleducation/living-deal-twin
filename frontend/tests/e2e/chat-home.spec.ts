@@ -33,7 +33,7 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   await drawer.getByRole("tabpanel", { name: "商机对话" }).getByRole("button", { name: "鹿特丹项目" }).click();
   await expect(drawer).not.toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}`));
-  await expect(page.getByRole("button", { name: "查看商机" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "商机详情" })).toBeVisible();
   await expect(page.getByText("商机操作", { exact: true })).toHaveCount(0);
 });
 

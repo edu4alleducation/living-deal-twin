@@ -74,26 +74,40 @@ export function PinnedDealDetails({ id, request, release, toolsTarget, onReturnT
   </aside>;
 }
 
-export function DealOverviewDialog({ id, initialDelivery = false, initialChecklist = false, initialFinding, initialRelease, onClose, onSelectRelease }: {
-  id: string; initialDelivery?: boolean; initialChecklist?: boolean; initialFinding?: string; initialRelease?: number;
-  onClose: () => void; onSelectRelease?: (release: number) => void;
+export function DealOverviewDialog({ id, request, initialStage, initialRelease, onClose, onSelectRelease, onStageChange, onWorkflowPending, incomingProof }: {
+  id: string; request: DealPaneRequest; initialStage?: ChatWorkflowStage; initialRelease?: number;
+  onClose: () => void; onSelectRelease: (release: number) => void; onStageChange: (stage: ChatWorkflowStage) => void;
+  onWorkflowPending: (pending: boolean) => void; incomingProof?: { id: string; acceptedOn: string | null };
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  const [toolsTarget, setToolsTarget] = useState<HTMLDivElement | null>(null);
   const returnToChat = () => dialog.current?.close();
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
-  return <dialog ref={dialog} className={styles.dealOverview} aria-label="商机详情"
+  return <dialog ref={dialog} className={styles.dealOverview} aria-labelledby={heading}
     onClose={event => { if (event.target === event.currentTarget) onClose(); }}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <div className={styles.dealOverviewFrame}>
-      <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
-        onClick={returnToChat}><Icon name="close" size={19} /></button>
-      <DealDetail key={id} dealId={id} embedded initialDelivery={initialDelivery} initialChecklist={initialChecklist} initialFinding={initialFinding} initialRelease={initialRelease}
-        onReturnToChat={release => {
-          if (typeof release === "number") onSelectRelease?.(release);
-          returnToChat();
-        }} />
+      <header className={styles.overviewToolbar}>
+        <h2 id={heading}>商机详情</h2>
+        <div className={styles.overviewActions}>
+          <div ref={setToolsTarget} />
+          <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
+            onClick={returnToChat}><Icon name="close" size={19} /></button>
+        </div>
+      </header>
+      <div className={styles.overviewBody}>
+        <DealDetail key={id} dealId={id} embedded toolsTarget={toolsTarget} request={request}
+          initialStage={request.stage ?? (request.findingId ? "verification" : request.section ? "delivery" : initialStage)}
+          initialChecklist={request.section === "inspection"} initialRelease={initialRelease}
+          onStageChange={onStageChange} onSelectRelease={onSelectRelease} onWorkflowPending={onWorkflowPending}
+          incomingProof={incomingProof} onReturnToChat={release => {
+            if (typeof release === "number") onSelectRelease(release);
+            returnToChat();
+          }} />
+      </div>
     </div>
   </dialog>;
 }

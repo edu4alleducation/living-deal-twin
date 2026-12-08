@@ -132,6 +132,10 @@ export function getFindingPresentation(
     return { state: "flagged", label: "需处理", icon: "flag", clean: false };
   }
 
+  if (item?.checklist_status === "reference" && !item.pending_evidence_review && !hasExplicitCandidate(finding, item)) {
+    return { state: "reference", label: "参考资料", icon: "file", clean: false };
+  }
+
   if (hasProviderFailure(finding, item)) {
     return { state: "failed", label: "检查失败", icon: null, clean: false };
   }
@@ -151,10 +155,6 @@ export function getFindingPresentation(
       icon: "file",
       clean: false,
     };
-  }
-
-  if (item?.checklist_status === "reference") {
-    return { state: "reference", label: "参考资料", icon: "file", clean: false };
   }
 
   if (finding.status === "unresolved") {

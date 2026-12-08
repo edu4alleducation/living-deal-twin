@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 
 import { SourceExcerpt } from "./source-excerpt";
 
-import Link from "next/link";
+import Link from "./workspace-link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
@@ -53,7 +53,7 @@ type TwinDetailProps = {
   initialWorkflow?: boolean;
   initialDelivery?: boolean;
   initialChecklist?: boolean;
-  initialStage?: "quote" | "buyer";
+  initialStage?: ChatWorkflowStage;
   initialRelease?: number;
 };
 
@@ -579,19 +579,20 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     evidenceReview: panel === "evidence" && !nativeEvidence && (claims.length > 0 || claimsLoading) ?
       <div ref={reviewRef}><ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} /></div> : null,
   };
+  const iconTools = pinned || Boolean(toolsTarget);
   const tools = <div className={stageStyles.tools}>
-    <button type="button" className={pinned ? stageStyles.refreshTool : stageStyles.quietTool}
-      aria-label="活动记录" title={pinned ? "活动记录" : undefined} aria-expanded={currentTab === "activity"} onClick={() => {
+    <button type="button" className={iconTools ? stageStyles.refreshTool : stageStyles.quietTool}
+      aria-label="活动记录" title={iconTools ? "活动记录" : undefined} aria-expanded={currentTab === "activity"} onClick={() => {
       if (currentTab === "activity") setActiveTab(returnFromActivity.current);
       else { returnFromActivity.current = currentTab; setActiveTab("activity"); }
-    }}><Icon name="clock" size={17} />{!pinned && "活动记录"}</button>
+    }}><Icon name="clock" size={17} />{!iconTools && "活动记录"}</button>
     <button type="button" className={stageStyles.refreshTool} aria-label="刷新" title="刷新"
       disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")}
       onClick={() => void requestRefresh()}><Icon name="refresh" size={17} /></button>
   </div>;
   return <div className={[styles.page, stageStyles.shell, embedded ? styles.embedded : ""].filter(Boolean).join(" ")}>
-    <div className={stageStyles.main} data-stage={stageIndex} data-pinned={pinned || undefined} style={{height:"100%",display:"flex",flexDirection:"column",minHeight:0,paddingBottom:0}}>
-      {pinned ? toolsTarget && createPortal(tools, toolsTarget) : <div className={stageStyles.toolbar} data-embedded={embedded || undefined}>
+    <div className={stageStyles.main} data-stage={stageIndex} data-pinned={pinned || undefined} data-dialog={embedded && !pinned || undefined} style={{height:"100%",display:"flex",flexDirection:"column",minHeight:0,paddingBottom:0}}>
+      {toolsTarget ? createPortal(tools, toolsTarget) : !embedded && <div className={stageStyles.toolbar} data-embedded={embedded || undefined}>
         {!embedded ? <Link href={companyBack ?? "/twins"} prefetch={false} className={stageStyles.back}><span>←</span>{companyBack ? "返回公司资料" : "全部商机"}</Link> : <span />}
         {tools}
       </div>}
@@ -618,7 +619,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         : stageIndex === 0 ? <div ref={workflowPane} tabIndex={-1} className={styles.verificationContent}><TwinVerificationStage deal={deal} job={job} stacked={pinned} progressTarget={progressTarget} findingFocus={findingFocus} task={findingFocus?.sequence === request?.sequence ? request?.task : undefined} state={deliveryCase} onWorkflowPending={onWorkflowPending} sectionProps={sectionProps} selected={panel} onSelect={selectSection} onAskAgent={askAgent} onProceed={() => { setActiveTab("quote"); void loadDeal(); }} /></div>
         : !delivery ? deliveryCase.error ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} /> : <LoadingBlock lines={4} />
         : stageIndex === 1 ? <div ref={workflowPane} tabIndex={-1} className={stageStyles.quotationWorkspace}><TwinQuoteStage split={pinned} onWorkflowPending={onWorkflowPending} deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("buyer")} /></div>
-        : stageIndex === 2 ? <div ref={workflowPane} tabIndex={-1} className={stageStyles.buyerWorkspace}><TwinBuyerStage split={pinned} incomingProof={incomingProof} onWorkflowPending={onWorkflowPending} deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("delivery")} /></div>
+        : stageIndex === 2 ? <div ref={workflowPane} tabIndex={-1} className={stageStyles.buyerWorkspace}><TwinBuyerStage split={embedded} incomingProof={incomingProof} onWorkflowPending={onWorkflowPending} deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached && !delivery.blockers.length} onChanged={changedDelivery} onProceed={() => setActiveTab("delivery")} /></div>
         : <div ref={workflowPane} className={stageStyles.deliveryWorkspace} data-embedded={embedded || undefined} tabIndex={embedded ? 0 : undefined}><TwinDeliveryStage deal={deal} state={deliveryCase} schedule={schedule} setSchedule={setSchedule} scheduleError={scheduleError} retrySchedule={retrySchedule} canEdit={nativeEvidence && canWrite} canManageLifecycle={nativeEvidence && Boolean(sessionState.session?.capabilities.includes("deal_write"))} initialRelease={initialRelease} initialChecklist={initialChecklist}
           navigation={request?.section ? request : undefined} onChanged={() => void loadDeal()} onSelectRelease={onSelectRelease} onWorkflowPending={onWorkflowPending} inDrawer={embedded} /></div>}
       <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={event => void onFileSelected(event)} />

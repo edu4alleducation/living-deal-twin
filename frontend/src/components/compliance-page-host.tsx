@@ -47,7 +47,7 @@ function setVisitedScope(scope: string | null) {
  */
 export function CompliancePageHost() {
   const pathname = usePathname();
-  const visible = pathname === "/compliance";
+  const visible = pathname === "/compliance" || pathname === "/preview/compliance";
   const hasVisited = useSyncExternalStore(subscribeVisited, getVisited, () => false);
   const complianceScope = useSyncExternalStore(subscribeVisitedScope, getVisitedScope, () => null);
   const [scope, setScope] = useState<string | null>(() => getReadCacheScope());

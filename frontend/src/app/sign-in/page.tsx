@@ -34,6 +34,9 @@ export default async function SignInPage({ searchParams }: {
         <h1 id="sign-in-title" className={styles.loginTitle}>知球</h1>
         <p className={styles.loginDescription}>登录团队工作区</p>
         <PasswordForm returnTo={returnTo} />
+        {/* A full navigation clears any retained workspace UI before entering the public demo. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a className={styles.guestLink} href="/preview">免登录预览</a>
       </section>
     </main>
   );

@@ -558,6 +558,32 @@ for (const remedy of ["complete", "remove"] as const) {
   });
 }
 
+test("accepted buyer confirmation previews the signed quote and falls back to the purchase confirmation", async ({ page }) => {
+  const { deal, delivery } = await scenario(page, "delivery");
+  const source = deal.documents[0];
+  const purchase = { ...source, id: "purchase-confirmation", title: "purchase-confirmation.pdf" };
+  const signed = { ...source, id: "buyer-signed-quote", title: "buyer-signed-quote.pdf" };
+  deal.documents = [purchase, signed];
+  delivery.record.order = {
+    ...receipt(2, "09:10", "买方确认订单。"),
+    confirmation_document_id: purchase.id,
+    signed_quotation_document_id: signed.id,
+    accepted_on: "2026-12-02",
+  };
+  const filePath = (id: string) => `/api/v1/deals/${dealId}/documents/${id}/file`;
+  await page.goto(`/?deal=${dealId}`);
+  const buyerTab = page.getByRole("button", { name: "买方确认", exact: true });
+  await buyerTab.click();
+  await expect(page.getByRole("link", { name: signed.title })).toHaveAttribute("href", filePath(signed.id));
+  await expect(page.getByRole("link", { name: "下载 PDF" })).toHaveAttribute("href", filePath(signed.id));
+
+  delivery.record.order.signed_quotation_document_id = null;
+  await page.reload();
+  await buyerTab.click();
+  await expect(page.getByRole("link", { name: purchase.title })).toHaveAttribute("href", filePath(purchase.id));
+  await expect(page.getByRole("link", { name: "下载 PDF" })).toHaveAttribute("href", filePath(purchase.id));
+});
+
 test("buyer confirmation stays uploading until it can autofill the signed date", async ({ page }) => {
   const { deal, delivery } = await scenario(page, "quotation");
   delivery.phase = "awaiting_buyer";

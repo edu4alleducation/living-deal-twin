@@ -100,7 +100,7 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     await page.setViewportSize(viewport);
     await page.goto(`/?deal=${dealId}`);
     const desktop = viewport.width > 800;
-    if (!desktop) await page.getByRole("button", { name: "查看商机", exact: true }).click();
+    if (!desktop) await page.getByRole("button", { name: "商机详情", exact: true }).click();
     const preview = desktop
       ? page.getByRole("complementary", { name: "商机详情" })
       : page.getByRole("dialog", { name: "商机详情" });
